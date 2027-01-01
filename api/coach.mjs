@@ -14,14 +14,69 @@ const LANG_NAME = {
   es: 'Spanish (Español)',
 };
 
-const VALID_MODES = new Set(['move', 'hint', 'ask']);
+const VALID_MODES = new Set(['move', 'hint', 'ask', 'test']);
 const VALID_LANGS = new Set(Object.keys(LANG_NAME));
 
-function getConfig() {
+function isSafeHttpsBaseUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  let parsed;
+  try {
+    parsed = new URL(raw.trim());
+  } catch (_) {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+  const host = (parsed.hostname || '').toLowerCase();
+  if (!host || !host.includes('.')) return null;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost')
+  ) {
+    return null;
+  }
+  // Block bare IPv4 / IPv6 literals to prevent SSRF to private/metadata IPs
+  if (/^[\d.]+$/.test(host) || host.includes(':')) {
+    return null;
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+function getServerConfig() {
   const apiKey = (process.env.OPENAI_API_KEY || '').trim();
   const baseUrl = (process.env.OPENAI_BASE_URL || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
   const model = (process.env.OPENAI_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
   return { apiKey, baseUrl, model, enabled: Boolean(apiKey) };
+}
+
+function resolveRequestConfig(request) {
+  const serverCfg = getServerConfig();
+  const clientKey = (request.headers.get('x-openai-api-key') || '').trim().slice(0, 256);
+  const clientModelRaw = (request.headers.get('x-openai-model') || '').trim().slice(0, 80);
+  const clientBaseRaw = (request.headers.get('x-openai-base-url') || '').trim().slice(0, 240);
+
+  if (clientKey) {
+    let baseUrl = DEFAULT_BASE_URL;
+    if (clientBaseRaw) {
+      const safe = isSafeHttpsBaseUrl(clientBaseRaw);
+      if (!safe) {
+        return { error: 'Invalid API Base URL (must be a public HTTPS URL)', code: 'INVALID_BASE_URL' };
+      }
+      baseUrl = safe;
+    }
+    const model = /^[a-zA-Z0-9._:/-]{1,80}$/.test(clientModelRaw) ? clientModelRaw : DEFAULT_MODEL;
+    return {
+      apiKey: clientKey,
+      baseUrl,
+      model,
+      enabled: true,
+      source: 'byok',
+    };
+  }
+
+  return Object.assign({ source: 'server' }, serverCfg);
 }
 
 function clampString(val, maxLen) {
@@ -85,6 +140,13 @@ function buildPrompts(mode, lang, ctx, question) {
   const targetLang = LANG_NAME[lang] || LANG_NAME.en;
   const isZhOrJa = lang === 'zh' || lang === 'ja';
 
+  if (mode === 'test') {
+    return {
+      system: `You are a friendly Chess Coach inside Family Chess. Reply in ${targetLang} with one short cheerful greeting (under 18 words) confirming you are ready to coach chess.`,
+      user: 'Connection check: say hello!',
+    };
+  }
+
   const system = [
     `You are a sharp, encouraging, kid-and-teen-friendly FIDE Chess Coach living inside Family Chess.`,
     `Always reply ONLY in ${targetLang}.`,
@@ -142,10 +204,11 @@ function cleanReplyText(raw) {
 }
 
 export async function GET() {
-  const cfg = getConfig();
+  const cfg = getServerConfig();
   return Response.json(
     {
       enabled: cfg.enabled,
+      byokSupported: true,
       model: cfg.enabled ? cfg.model : null,
       provider: cfg.enabled ? 'openai' : null,
     },
@@ -160,7 +223,14 @@ export async function GET() {
 
 export async function POST(request) {
   const startedAt = performance.now();
-  const cfg = getConfig();
+  const cfg = resolveRequestConfig(request);
+
+  if (cfg.error) {
+    return Response.json(
+      { error: cfg.error, code: cfg.code || 'BAD_REQUEST' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
 
   let body;
   try {
@@ -181,16 +251,16 @@ export async function POST(request) {
   if (!cfg.enabled) {
     return Response.json(
       {
-        error: 'OpenAI API key is not configured on this deployment.',
+        error: 'OpenAI API key is not configured.',
         code: 'NOT_CONFIGURED',
       },
       { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
-  const ctx = sanitizeContext(body?.context);
+  const ctx = mode === 'test' ? {} : sanitizeContext(body?.context);
   const { system, user } = buildPrompts(mode, lang, ctx, question);
-  const maxTokens = mode === 'ask' ? 220 : 140;
+  const maxTokens = mode === 'test' ? 60 : mode === 'ask' ? 220 : 140;
 
   try {
     const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
@@ -213,7 +283,11 @@ export async function POST(request) {
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
-      throw new Error(`OpenAI HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+      const authFailed = resp.status === 401 || resp.status === 403;
+      const err = new Error(`OpenAI HTTP ${resp.status}: ${errText.slice(0, 160)}`);
+      err.code = authFailed ? 'AUTH_ERROR' : 'UPSTREAM_ERROR';
+      err.httpStatus = authFailed ? 401 : 502;
+      throw err;
     }
 
     const data = await resp.json();
@@ -224,14 +298,14 @@ export async function POST(request) {
     }
 
     const durationMs = Math.round(performance.now() - startedAt);
-    metric('coach.requests', 1, { outcome: 'success', mode, lang });
-    metric('coach.duration_ms', durationMs, { outcome: 'success', mode, lang });
+    metric('coach.requests', 1, { outcome: 'success', mode, lang, source: cfg.source });
+    metric('coach.duration_ms', durationMs, { outcome: 'success', mode, lang, source: cfg.source });
 
     return Response.json(
       {
         reply,
         model: cfg.model,
-        provider: 'openai',
+        provider: cfg.source === 'byok' ? 'openai-byok' : 'openai',
       },
       {
         status: 200,
@@ -240,21 +314,25 @@ export async function POST(request) {
     );
   } catch (err) {
     const durationMs = Math.round(performance.now() - startedAt);
+    const code = err?.code || 'UPSTREAM_ERROR';
+    const httpStatus = err?.httpStatus || 502;
     console.error('[api/coach] Completion failed:', {
       mode,
       lang,
+      source: cfg.source,
       model: cfg.model,
+      code,
       message: err?.message || String(err),
     });
-    metric('coach.requests', 1, { outcome: 'error', mode, lang });
-    metric('coach.duration_ms', durationMs, { outcome: 'error', mode, lang });
+    metric('coach.requests', 1, { outcome: 'error', mode, lang, source: cfg.source });
+    metric('coach.duration_ms', durationMs, { outcome: 'error', mode, lang, source: cfg.source });
 
     return Response.json(
       {
-        error: 'AI coach request failed',
-        code: 'UPSTREAM_ERROR',
+        error: code === 'AUTH_ERROR' ? 'Invalid OpenAI API key or permission denied' : 'AI coach request failed',
+        code,
       },
-      { status: 502, headers: { 'Cache-Control': 'no-store' } }
+      { status: httpStatus, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }

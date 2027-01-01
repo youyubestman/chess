@@ -302,7 +302,7 @@ By default, `/api/tts` uses Microsoft's free Edge Neural TTS voices via `msedge-
 
 | Variable | Required | Description |
 | :--- | :---: | :--- |
-| `OPENAI_API_KEY` | Optional | Enables the **OpenAI Smart Chess Coach** (`/api/coach`) for engine-grounded move critiques, Hint tactical explanations, and interactive Q&A. Falls back cleanly to the built-in 1,014-line local coach when unset. |
+| `OPENAI_API_KEY` | Optional | Enables the **OpenAI Smart Chess Coach** (`/api/coach`) for engine-grounded move critiques, Hint tactical explanations, and interactive Q&A. Users can also configure their own key locally in the browser via the **⚙️** button inside the Coach card (BYOK, stored only in `localStorage`). |
 | `OPENAI_MODEL` | Optional | OpenAI model ID for `/api/coach` (default: `gpt-4o-mini`; supports `gpt-4.1-mini`, `gpt-4o`, etc.). |
 | `OPENAI_BASE_URL` | Optional | Custom OpenAI-compatible API base URL (default: `https://api.openai.com/v1`). |
 | `AZURE_SPEECH_KEY` | Optional | Azure Speech subscription key. When paired with `AZURE_SPEECH_REGION`, `/api/tts` switches automatically to the official Azure Speech REST API. |

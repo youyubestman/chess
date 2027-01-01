@@ -1038,6 +1038,8 @@ body.hide-zh-labels .piece-zh-tag {
 }
 
 .coach-ai-badge {
+  border: none;
+  font-family: inherit;
   font-size: clamp(11.5px, 0.72vw, 15px);
   font-weight: 800;
   padding: 2px 9px;
@@ -1046,7 +1048,14 @@ body.hide-zh-labels .piece-zh-tag {
   color: #fff;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  cursor: pointer;
   box-shadow: 0 2px 6px rgba(28, 107, 140, 0.22);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.coach-ai-badge:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
 }
 
 .coach-mood-pill.tier-brilliant { background: #028090; }
@@ -1628,7 +1637,140 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-ask-form {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+}
+
+.coach-ai-settings-btn {
+  flex-shrink: 0;
+  width: clamp(32px, 2vw, 44px);
+  height: clamp(32px, 2vw, 44px);
+  border-radius: 10px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-main);
+  font-size: clamp(14px, 0.9vw, 19px);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.coach-ai-settings-btn:hover {
+  background: #fff;
+  border-color: var(--border-strong);
+}
+
+.coach-ai-settings-btn.has-key {
+  background: #e7f6ee;
+  border-color: rgba(47, 125, 77, 0.45);
+}
+
+.coach-ai-settings-btn:active {
+  transform: scale(0.95);
+}
+
+/* OpenAI 设置弹窗 */
+.ai-settings-box {
+  max-width: 480px;
+}
+
+.ai-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  margin: 4px 0 18px;
+}
+
+.ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ai-field-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.ai-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-input {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-main);
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ai-input:focus {
+  border-color: var(--accent);
+  background: #fff;
+}
+
+.ai-eye-btn {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+}
+
+.ai-eye-btn:hover {
+  background: #fff;
+  border-color: var(--border-strong);
+}
+
+.ai-settings-status {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  background: var(--surface-muted);
+  color: var(--text-sub);
+}
+
+.ai-settings-status.is-ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.ai-settings-status.is-err {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ai-settings-footer {
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-settings-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-settings-footer .action-btn {
+  font-size: 14.5px;
+  padding: 9px 16px;
 }
 
 .coach-ask-input {

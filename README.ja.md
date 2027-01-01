@@ -285,7 +285,7 @@ vercel deploy --prod
 
 | 変数名 | 必須 | 説明 |
 | :--- | :---: | :--- |
-| `OPENAI_API_KEY` | 任意 | **OpenAI スマートコーチ**（`/api/coach`）を有効化（局面解説・ヒント理由説明・自由質問Q&A）。未設定時は内蔵1,014セリフのローカルコーチへ自動フォールバック。 |
+| `OPENAI_API_KEY` | 任意 | **OpenAI スマートコーチ**（`/api/coach`）を有効化（局面解説・ヒント理由説明・自由質問Q&A）。コーチカードの **⚙️** ボタンからブラウザ上（`localStorage`）で直接キーを設定することも可能です。 |
 | `OPENAI_MODEL` | 任意 | `/api/coach` で使うモデル名（デフォルト：`gpt-4o-mini`）。 |
 | `OPENAI_BASE_URL` | 任意 | OpenAI互換APIのベースURL（デフォルト：`https://api.openai.com/v1`）。 |
 | `AZURE_SPEECH_KEY` | 任意 | Azure Speech サブスクリプションキー |

@@ -2,6 +2,7 @@
   'use strict';
 
   const STORAGE_PREFS_KEY = 'family_chess_prefs_v1';
+  const STORAGE_AI_KEY = 'family_chess_ai_key_v1';
   const STORAGE_GAME_KEY = 'family_chess_game_v1';
   const STORAGE_LAN_SESSION_KEY = 'family_chess_lan_session_v1';
   const LAN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -32,6 +33,9 @@
     coachEval: null,
     coachCustomReply: null, // { text, tier, badgeText } for AI Q&A / smart hint explanations
     coachAiStatus: 'unknown', // 'unknown' | 'enabled' | 'disabled'
+    coachAiServerEnabled: false,
+    coachAiServerModel: '',
+    coachAiLocal: { apiKey: '', model: '', baseUrl: '' },
     coachAiModel: '',
     coachAiThinking: false,
     coachAiBackoffUntil: 0,
@@ -128,8 +132,19 @@
     coachSpeechBubble: document.getElementById('coach-speech-bubble'),
     coachComment: document.getElementById('coach-comment'),
     coachAskForm: document.getElementById('coach-ask-form'),
+    btnCoachAiSettings: document.getElementById('btn-coach-ai-settings'),
     coachAskInput: document.getElementById('coach-ask-input'),
     btnCoachAsk: document.getElementById('btn-coach-ask'),
+    aiSettingsModal: document.getElementById('ai-settings-modal'),
+    btnAiSettingsClose: document.getElementById('btn-ai-settings-close'),
+    aiKeyInput: document.getElementById('ai-key-input'),
+    btnAiToggleKey: document.getElementById('btn-ai-toggle-key'),
+    aiModelInput: document.getElementById('ai-model-input'),
+    aiBaseUrlInput: document.getElementById('ai-baseurl-input'),
+    aiSettingsStatus: document.getElementById('ai-settings-status'),
+    btnAiClear: document.getElementById('btn-ai-clear'),
+    btnAiTest: document.getElementById('btn-ai-test'),
+    btnAiSave: document.getElementById('btn-ai-save'),
     btnCoachVoice: document.getElementById('btn-coach-voice'),
     coachVoiceIcon: document.getElementById('coach-voice-icon'),
     coachVoiceLabel: document.getElementById('coach-voice-label'),
@@ -1015,13 +1030,66 @@
     return { text: formatted.comment, tier: formatted.tier };
   }
 
+  function loadLocalAiConfig() {
+    state.coachAiLocal = { apiKey: '', model: '', baseUrl: '' };
+    try {
+      const raw = localStorage.getItem(STORAGE_AI_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (data && typeof data === 'object') {
+        state.coachAiLocal = {
+          apiKey: typeof data.apiKey === 'string' ? data.apiKey.trim().slice(0, 256) : '',
+          model: typeof data.model === 'string' ? data.model.trim().slice(0, 80) : '',
+          baseUrl: typeof data.baseUrl === 'string' ? data.baseUrl.trim().slice(0, 240) : '',
+        };
+      }
+    } catch (_) {}
+    refreshCoachAiAvailability();
+  }
+
+  function saveLocalAiConfig(cfg) {
+    state.coachAiLocal = {
+      apiKey: (cfg && cfg.apiKey ? String(cfg.apiKey) : '').trim().slice(0, 256),
+      model: (cfg && cfg.model ? String(cfg.model) : '').trim().slice(0, 80),
+      baseUrl: (cfg && cfg.baseUrl ? String(cfg.baseUrl) : '').trim().slice(0, 240),
+    };
+    try {
+      if (state.coachAiLocal.apiKey || state.coachAiLocal.model || state.coachAiLocal.baseUrl) {
+        localStorage.setItem(STORAGE_AI_KEY, JSON.stringify(state.coachAiLocal));
+      } else {
+        localStorage.removeItem(STORAGE_AI_KEY);
+      }
+    } catch (_) {}
+    state.coachAiBackoffUntil = 0;
+    refreshCoachAiAvailability();
+  }
+
+  function refreshCoachAiAvailability() {
+    if (state.coachAiLocal.apiKey) {
+      state.coachAiStatus = 'enabled';
+      state.coachAiModel = state.coachAiLocal.model || 'gpt-4o-mini';
+    } else if (state.coachAiServerEnabled) {
+      state.coachAiStatus = 'enabled';
+      state.coachAiModel = state.coachAiServerModel || 'gpt-4o-mini';
+    } else {
+      state.coachAiStatus = 'disabled';
+      state.coachAiModel = '';
+    }
+    renderCoachAiBadge();
+  }
+
   function renderCoachAiBadge() {
-    if (!dom.coachAiBadge) return;
-    const active = state.coachEnabled && state.coachAiStatus === 'enabled';
-    dom.coachAiBadge.classList.toggle('hidden', !active);
-    if (active) {
-      dom.coachAiBadge.textContent = t('coachAiBadge');
-      dom.coachAiBadge.title = t('coachAiBadgeTitle', { model: state.coachAiModel || 'OpenAI' });
+    const hasKey = state.coachAiStatus === 'enabled';
+    if (dom.coachAiBadge) {
+      const active = state.coachEnabled && hasKey;
+      dom.coachAiBadge.classList.toggle('hidden', !active);
+      if (active) {
+        dom.coachAiBadge.textContent = t('coachAiBadge');
+        dom.coachAiBadge.title = t('coachAiBadgeTitle', { model: state.coachAiModel || 'OpenAI' });
+      }
+    }
+    if (dom.btnCoachAiSettings) {
+      dom.btnCoachAiSettings.classList.toggle('has-key', hasKey);
     }
   }
 
@@ -1033,8 +1101,8 @@
 
   async function probeOpenAICoachStatus() {
     if (!canUseCoachEndpoint()) {
-      state.coachAiStatus = 'disabled';
-      renderCoachAiBadge();
+      state.coachAiServerEnabled = false;
+      refreshCoachAiAvailability();
       return;
     }
     try {
@@ -1047,33 +1115,88 @@
         signal: controller ? controller.signal : undefined,
       });
       clearTimeout(timer);
-      if (!resp.ok) {
-        state.coachAiStatus = 'disabled';
-      } else {
+      if (resp.ok) {
         const data = await resp.json().catch(() => null);
         if (data && data.enabled) {
-          state.coachAiStatus = 'enabled';
-          state.coachAiModel = data.model || 'OpenAI';
+          state.coachAiServerEnabled = true;
+          state.coachAiServerModel = data.model || 'gpt-4o-mini';
         } else {
-          state.coachAiStatus = 'disabled';
+          state.coachAiServerEnabled = false;
+          state.coachAiServerModel = '';
         }
+      } else {
+        state.coachAiServerEnabled = false;
       }
     } catch (_) {
-      state.coachAiStatus = 'disabled';
+      state.coachAiServerEnabled = false;
     }
-    renderCoachAiBadge();
+    refreshCoachAiAvailability();
   }
 
-  async function requestOpenAICoach(mode, context, question, timeoutMs) {
+  async function directOpenAIFallback(mode, context, question, cfg, signal) {
+    const baseUrl = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const model = cfg.model || 'gpt-4o-mini';
+    const langNames = {
+      zh: 'Simplified Chinese',
+      ja: 'Japanese',
+      en: 'English',
+      fr: 'French',
+      de: 'German',
+      es: 'Spanish',
+    };
+    const langName = langNames[state.lang] || 'English';
+    const sys =
+      mode === 'test'
+        ? `Reply in ${langName} with one short friendly chess greeting (under 15 words).`
+        : `You are an encouraging FIDE Chess Coach. Reply ONLY in ${langName}, plain text (no markdown), 1-2 concise sentences strictly grounded in the engine JSON facts.`;
+    const usr =
+      mode === 'test'
+        ? 'Connection check: say hello!'
+        : `Mode: ${mode}${question ? ` | Question: ${question}` : ''}\nFacts:\n${JSON.stringify(context)}`;
+    const resp = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content: usr },
+        ],
+        temperature: mode === 'ask' ? 0.45 : 0.65,
+        max_tokens: mode === 'ask' ? 200 : 120,
+      }),
+      signal,
+    });
+    if (!resp.ok) {
+      return { ok: false, code: resp.status === 401 || resp.status === 403 ? 'AUTH_ERROR' : 'UPSTREAM_ERROR' };
+    }
+    const data = await resp.json().catch(() => ({}));
+    const reply = String(data?.choices?.[0]?.message?.content || '').trim().slice(0, 320);
+    if (!reply) return { ok: false, code: 'UPSTREAM_ERROR' };
+    return { ok: true, reply, model };
+  }
+
+  async function requestOpenAICoach(mode, context, question, timeoutMs, overrideCfg) {
     if (!canUseCoachEndpoint()) return { ok: false, code: 'OFFLINE' };
+    const activeLocal = overrideCfg || state.coachAiLocal;
+    const headers = { 'Content-Type': 'application/json' };
+    if (activeLocal && activeLocal.apiKey) {
+      headers['X-OpenAI-Api-Key'] = activeLocal.apiKey;
+      if (activeLocal.model) headers['X-OpenAI-Model'] = activeLocal.model;
+      if (activeLocal.baseUrl) headers['X-OpenAI-Base-Url'] = activeLocal.baseUrl;
+    }
+
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = setTimeout(() => {
       if (controller) controller.abort();
-    }, timeoutMs || 7000);
+    }, timeoutMs || 8000);
     try {
       const resp = await fetch('/api/coach', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           mode,
           lang: state.lang,
@@ -1082,24 +1205,142 @@
         }),
         signal: controller ? controller.signal : undefined,
       });
+
+      // On static-only hosts (no /api/coach serverless route), fall back directly to OpenAI-compatible API when BYOK key is set
+      if (resp.status === 404 && activeLocal && activeLocal.apiKey) {
+        const direct = await directOpenAIFallback(mode, context, question, activeLocal, controller ? controller.signal : undefined);
+        clearTimeout(timer);
+        return direct;
+      }
+
       clearTimeout(timer);
       const data = await resp.json().catch(() => ({}));
       if (resp.status === 503 && data && data.code === 'NOT_CONFIGURED') {
-        state.coachAiStatus = 'disabled';
-        renderCoachAiBadge();
+        if (!overrideCfg) {
+          state.coachAiServerEnabled = false;
+          refreshCoachAiAvailability();
+        }
         return { ok: false, code: 'NOT_CONFIGURED' };
       }
       if (!resp.ok || !data || !data.reply) {
-        return { ok: false, code: data.code || 'UPSTREAM_ERROR' };
+        return { ok: false, code: (data && data.code) || (resp.status === 401 ? 'AUTH_ERROR' : 'UPSTREAM_ERROR') };
       }
-      state.coachAiStatus = 'enabled';
-      if (data.model) state.coachAiModel = data.model;
-      renderCoachAiBadge();
+      if (!overrideCfg) {
+        if (!activeLocal || !activeLocal.apiKey) {
+          state.coachAiServerEnabled = true;
+          if (data.model) state.coachAiServerModel = data.model;
+        }
+        refreshCoachAiAvailability();
+      }
       return { ok: true, reply: data.reply, model: data.model || '' };
     } catch (_) {
       clearTimeout(timer);
       return { ok: false, code: 'NETWORK_ERROR' };
     }
+  }
+
+  function setAiSettingsStatus(text, kind) {
+    if (!dom.aiSettingsStatus) return;
+    dom.aiSettingsStatus.classList.remove('hidden', 'is-ok', 'is-err');
+    if (!text) {
+      dom.aiSettingsStatus.classList.add('hidden');
+      dom.aiSettingsStatus.textContent = '';
+      return;
+    }
+    dom.aiSettingsStatus.textContent = text;
+    if (kind === 'ok') dom.aiSettingsStatus.classList.add('is-ok');
+    else if (kind === 'err') dom.aiSettingsStatus.classList.add('is-err');
+  }
+
+  function openAiSettingsModal() {
+    if (!dom.aiSettingsModal) return;
+    if (dom.aiKeyInput) {
+      dom.aiKeyInput.value = state.coachAiLocal.apiKey || '';
+      dom.aiKeyInput.type = 'password';
+    }
+    if (dom.aiModelInput) dom.aiModelInput.value = state.coachAiLocal.model || '';
+    if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = state.coachAiLocal.baseUrl || '';
+
+    if (state.coachAiLocal.apiKey) {
+      setAiSettingsStatus(
+        t('aiStatusLocalSaved', { model: state.coachAiLocal.model || 'gpt-4o-mini' }),
+        'ok'
+      );
+    } else if (state.coachAiServerEnabled) {
+      setAiSettingsStatus(
+        t('aiStatusServerActive', { model: state.coachAiServerModel || 'gpt-4o-mini' }),
+        'ok'
+      );
+    } else {
+      setAiSettingsStatus(t('aiStatusNotSet'), '');
+    }
+    dom.aiSettingsModal.classList.remove('hidden');
+    if (dom.aiKeyInput) dom.aiKeyInput.focus();
+  }
+
+  function closeAiSettingsModal() {
+    if (dom.aiSettingsModal) dom.aiSettingsModal.classList.add('hidden');
+  }
+
+  function readAiSettingsInputs() {
+    return {
+      apiKey: dom.aiKeyInput ? dom.aiKeyInput.value.trim() : '',
+      model: dom.aiModelInput ? dom.aiModelInput.value.trim() : '',
+      baseUrl: dom.aiBaseUrlInput ? dom.aiBaseUrlInput.value.trim() : '',
+    };
+  }
+
+  async function handleTestAiConnection() {
+    const cfg = readAiSettingsInputs();
+    if (!cfg.apiKey && !state.coachAiServerEnabled) {
+      setAiSettingsStatus(t('aiErrNeedKey'), 'err');
+      if (dom.aiKeyInput) dom.aiKeyInput.focus();
+      return;
+    }
+    if (dom.btnAiTest) dom.btnAiTest.disabled = true;
+    setAiSettingsStatus(t('aiStatusTesting'), '');
+    const res = await requestOpenAICoach('test', {}, '', 10000, cfg);
+    if (dom.btnAiTest) dom.btnAiTest.disabled = false;
+
+    if (res.ok && res.reply) {
+      setAiSettingsStatus(
+        t('aiStatusTestOk', { model: res.model || cfg.model || 'gpt-4o-mini', reply: res.reply }),
+        'ok'
+      );
+    } else if (res.code === 'AUTH_ERROR') {
+      setAiSettingsStatus(t('aiErrAuth'), 'err');
+    } else if (res.code === 'INVALID_BASE_URL') {
+      setAiSettingsStatus(t('aiErrBaseUrl'), 'err');
+    } else {
+      setAiSettingsStatus(t('aiErrNetwork'), 'err');
+    }
+  }
+
+  function handleSaveAiSettings() {
+    const cfg = readAiSettingsInputs();
+    if (cfg.baseUrl && !/^https:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/i.test(cfg.baseUrl)) {
+      setAiSettingsStatus(t('aiErrBaseUrl'), 'err');
+      if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.focus();
+      return;
+    }
+    saveLocalAiConfig(cfg);
+    closeAiSettingsModal();
+    if (cfg.apiKey) {
+      showToast(t('toastAiSaved'), 'ok');
+    } else {
+      showToast(t('toastAiCleared'));
+    }
+    renderCoachCard(false, false);
+  }
+
+  function handleClearAiSettings() {
+    saveLocalAiConfig({ apiKey: '', model: '', baseUrl: '' });
+    if (dom.aiKeyInput) dom.aiKeyInput.value = '';
+    if (dom.aiModelInput) dom.aiModelInput.value = '';
+    if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = '';
+    setAiSettingsStatus(t('aiStatusNotSet'), '');
+    showToast(t('toastAiCleared'));
+    renderCoachCard(false, false);
   }
 
   function handleCoachPoke() {
@@ -1346,6 +1587,15 @@
     } else if (res.code === 'NOT_CONFIGURED') {
       state.coachCustomReply = {
         text: t('coachAskNeedKey'),
+        tier: 'inaccuracy',
+        badgeText: t('coachBadge_aiAnswer'),
+        interrupt: false,
+      };
+      renderCoachCard(true, false);
+      openAiSettingsModal();
+    } else if (res.code === 'AUTH_ERROR') {
+      state.coachCustomReply = {
+        text: t('aiErrAuth'),
         tier: 'inaccuracy',
         badgeText: t('coachBadge_aiAnswer'),
         interrupt: false,
@@ -3894,6 +4144,34 @@
     if (dom.coachAskForm) {
       dom.coachAskForm.addEventListener('submit', handleCoachAskSubmit);
     }
+    if (dom.btnCoachAiSettings) {
+      dom.btnCoachAiSettings.addEventListener('click', openAiSettingsModal);
+    }
+    if (dom.coachAiBadge) {
+      dom.coachAiBadge.addEventListener('click', openAiSettingsModal);
+    }
+    if (dom.btnAiSettingsClose) {
+      dom.btnAiSettingsClose.addEventListener('click', closeAiSettingsModal);
+    }
+    if (dom.aiSettingsModal) {
+      dom.aiSettingsModal.addEventListener('click', (e) => {
+        if (e.target === dom.aiSettingsModal) closeAiSettingsModal();
+      });
+    }
+    if (dom.btnAiToggleKey && dom.aiKeyInput) {
+      dom.btnAiToggleKey.addEventListener('click', () => {
+        dom.aiKeyInput.type = dom.aiKeyInput.type === 'password' ? 'text' : 'password';
+      });
+    }
+    if (dom.btnAiTest) {
+      dom.btnAiTest.addEventListener('click', handleTestAiConnection);
+    }
+    if (dom.btnAiSave) {
+      dom.btnAiSave.addEventListener('click', handleSaveAiSettings);
+    }
+    if (dom.btnAiClear) {
+      dom.btnAiClear.addEventListener('click', handleClearAiSettings);
+    }
 
     if (dom.coach3dStage) {
       dom.coach3dStage.addEventListener('keydown', (e) => {
@@ -4066,6 +4344,7 @@
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (!dom.confirmModal.classList.contains('hidden')) closeConfirmModal();
+        else if (dom.aiSettingsModal && !dom.aiSettingsModal.classList.contains('hidden')) closeAiSettingsModal();
         else if (!dom.lanModal.classList.contains('hidden')) dom.lanModal.classList.add('hidden');
         else if (!dom.guideModal.classList.contains('hidden')) dom.guideModal.classList.add('hidden');
         else if (!dom.gameoverModal.classList.contains('hidden')) dom.gameoverModal.classList.add('hidden');
@@ -4096,6 +4375,7 @@
 
   function init() {
     loadPrefs();
+    loadLocalAiConfig();
     if (dom.coach3dStage && typeof ChessCoach3D !== 'undefined') {
       coach3D = new ChessCoach3D.Coach3D(dom.coach3dStage, {
         persona: state.coachPersona,

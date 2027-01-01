@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>亲子国际象棋 · 多语言对弈棋盘</title>
-  <link rel="stylesheet" href="css/style.css?v=20270101x">
+  <link rel="stylesheet" href="css/style.css?v=20270101y">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -273,7 +273,7 @@
           <div class="coach-header">
             <div class="coach-identity">
               <strong data-i18n="coachName">助教</strong>
-              <span id="coach-ai-badge" class="coach-ai-badge hidden" data-i18n="coachAiBadge">✨ AI</span>
+              <button type="button" id="coach-ai-badge" class="coach-ai-badge hidden" data-i18n="coachAiBadge">✨ AI</button>
               <span id="coach-mood-pill" class="coach-mood-pill hidden"></span>
             </div>
             <div class="coach-controls">
@@ -300,6 +300,7 @@
               <button type="button" id="btn-coach-replay" class="coach-replay-btn" data-i18n-title="coachReplayTitle" data-i18n-aria="coachReplayTitle" title="再听一遍配音" aria-label="再听一遍配音">▶</button>
             </div>
             <form id="coach-ask-form" class="coach-ask-form">
+              <button type="button" id="btn-coach-ai-settings" class="coach-ai-settings-btn" data-i18n-title="aiSettingsBtnTitle" data-i18n-aria="aiSettingsBtnTitle" title="配置 OpenAI API Key" aria-label="配置 OpenAI API Key">⚙️</button>
               <input type="text" id="coach-ask-input" class="coach-ask-input" maxlength="160" data-i18n-placeholder="coachAskPlaceholder" placeholder="问助教：下一步怎么走？哪里有危险？" autocomplete="off">
               <button type="submit" id="btn-coach-ask" class="coach-ask-btn" data-i18n="coachAskBtn">提问</button>
             </form>
@@ -549,6 +550,55 @@
     </div>
   </div>
 
+  <!-- OpenAI 智能助教配置弹窗（仅保存在本地浏览器 localStorage） -->
+  <div id="ai-settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ai-settings-title">
+    <div class="modal-box ai-settings-box">
+      <div class="guide-header">
+        <div>
+          <h3 id="ai-settings-title" data-i18n="aiSettingsTitle">✨ OpenAI 智能助教设置</h3>
+          <p class="modal-sub" data-i18n="aiSettingsSub">API Key 仅保存在你的当前浏览器本地（localStorage），不会上传到代码仓库或同步给联机对手；留空则使用内置本地助教。</p>
+        </div>
+        <button type="button" id="btn-ai-settings-close" class="close-x" data-i18n-aria="aiSettingsCloseAria" aria-label="关闭设置窗口">✕</button>
+      </div>
+
+      <div class="ai-settings-form">
+        <div class="ai-field">
+          <label class="ai-field-label" for="ai-key-input" data-i18n="aiKeyLabel">OpenAI API Key</label>
+          <div class="ai-key-row">
+            <input type="password" id="ai-key-input" class="text-input ai-input" placeholder="sk-..." autocomplete="off" spellcheck="false">
+            <button type="button" id="btn-ai-toggle-key" class="ai-eye-btn" data-i18n-title="aiShowKeyTitle" data-i18n-aria="aiShowKeyTitle" title="显示或隐藏密钥" aria-label="显示或隐藏密钥">👁️</button>
+          </div>
+        </div>
+
+        <div class="ai-field">
+          <label class="ai-field-label" for="ai-model-input" data-i18n="aiModelLabel">模型名称（可选）</label>
+          <input type="text" id="ai-model-input" class="text-input ai-input" list="ai-model-presets" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
+          <datalist id="ai-model-presets">
+            <option value="gpt-4o-mini"></option>
+            <option value="gpt-4.1-mini"></option>
+            <option value="gpt-4o"></option>
+            <option value="deepseek-chat"></option>
+          </datalist>
+        </div>
+
+        <div class="ai-field">
+          <label class="ai-field-label" for="ai-baseurl-input" data-i18n="aiBaseUrlLabel">API 接口地址（可选，支持兼容中转）</label>
+          <input type="url" id="ai-baseurl-input" class="text-input ai-input" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
+        </div>
+
+        <p id="ai-settings-status" class="ai-settings-status hidden"></p>
+      </div>
+
+      <div class="modal-footer-btns ai-settings-footer">
+        <button type="button" id="btn-ai-clear" class="link-btn link-danger" data-i18n="aiClearBtn">清除密钥</button>
+        <div class="ai-settings-footer-right">
+          <button type="button" id="btn-ai-test" class="action-btn" data-i18n="aiTestBtn">测试连接</button>
+          <button type="button" id="btn-ai-save" class="action-btn action-primary" data-i18n="aiSaveBtn">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 对方请求弹窗（悔棋 / 和棋 / 再来一局） -->
   <div id="request-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="request-title">
     <div class="modal-box confirm-box request-box">
@@ -565,7 +615,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270101x"></script>
+  <script src="js/i18n.js?v=20270101y"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270101l"></script>
@@ -573,6 +623,6 @@
   <script src="js/coach.js?v=20270101x"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270101x"></script>
+  <script src="js/app.js?v=20270101y"></script>
 </body>
 </html>
