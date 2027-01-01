@@ -215,6 +215,7 @@ chess/
 ├── .gitignore                 # .vercel / node_modules / .DS_Store / .env を除外
 ├── .vercelignore              # docs/ や README をVercel配信バンドルから除外
 ├── api/
+│   ├── coach.mjs              # Vercel Function: エンジン事実ベースの OpenAI スマートコーチ（解説・ヒント・Q&A）
 │   └── tts.mjs                # Vercel Function: Microsoft Neural TTS＋CDNキャッシュ＋メトリクス
 ├── css/
 │   └── style.css              # 3カラム大画面UI、3テーマ、3Dプリンセスアニメーション定義
@@ -284,6 +285,9 @@ vercel deploy --prod
 
 | 変数名 | 必須 | 説明 |
 | :--- | :---: | :--- |
+| `OPENAI_API_KEY` | 任意 | **OpenAI スマートコーチ**（`/api/coach`）を有効化（局面解説・ヒント理由説明・自由質問Q&A）。未設定時は内蔵1,014セリフのローカルコーチへ自動フォールバック。 |
+| `OPENAI_MODEL` | 任意 | `/api/coach` で使うモデル名（デフォルト：`gpt-4o-mini`）。 |
+| `OPENAI_BASE_URL` | 任意 | OpenAI互換APIのベースURL（デフォルト：`https://api.openai.com/v1`）。 |
 | `AZURE_SPEECH_KEY` | 任意 | Azure Speech サブスクリプションキー |
 | `AZURE_SPEECH_REGION` | 任意 | Azure Speech リージョン（例：`japaneast`, `eastus`） |
 

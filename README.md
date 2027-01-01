@@ -232,6 +232,7 @@ chess/
 ├── .gitignore                 # Excludes .vercel, node_modules, .DS_Store, .env
 ├── .vercelignore              # Keeps docs/ & README files out of Vercel production bundles
 ├── api/
+│   ├── coach.mjs              # Vercel Node.js Function: Engine-grounded OpenAI Chess Coach (move critique, hints, Q&A)
 │   └── tts.mjs                # Vercel Node.js Function: Microsoft Neural TTS + CDN caching + metrics
 ├── css/
 │   └── style.css              # Responsive 3-column layout, 3 themes, 3D Princess CSS rig & animations
@@ -301,6 +302,9 @@ By default, `/api/tts` uses Microsoft's free Edge Neural TTS voices via `msedge-
 
 | Variable | Required | Description |
 | :--- | :---: | :--- |
+| `OPENAI_API_KEY` | Optional | Enables the **OpenAI Smart Chess Coach** (`/api/coach`) for engine-grounded move critiques, Hint tactical explanations, and interactive Q&A. Falls back cleanly to the built-in 1,014-line local coach when unset. |
+| `OPENAI_MODEL` | Optional | OpenAI model ID for `/api/coach` (default: `gpt-4o-mini`; supports `gpt-4.1-mini`, `gpt-4o`, etc.). |
+| `OPENAI_BASE_URL` | Optional | Custom OpenAI-compatible API base URL (default: `https://api.openai.com/v1`). |
 | `AZURE_SPEECH_KEY` | Optional | Azure Speech subscription key. When paired with `AZURE_SPEECH_REGION`, `/api/tts` switches automatically to the official Azure Speech REST API. |
 | `AZURE_SPEECH_REGION` | Optional | Azure Speech region (e.g., `eastus`, `japaneast`, `southeastasia`). |
 

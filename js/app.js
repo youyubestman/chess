@@ -30,6 +30,12 @@
     coachVoiceEnabled: true,
     coachPersona: 'ice', // 'ice' (冰雪公主) | 'snow' (白雪公主)
     coachEval: null,
+    coachCustomReply: null, // { text, tier, badgeText } for AI Q&A / smart hint explanations
+    coachAiStatus: 'unknown', // 'unknown' | 'enabled' | 'disabled'
+    coachAiModel: '',
+    coachAiThinking: false,
+    coachAiBackoffUntil: 0,
+    coachAiSeq: 0,
     coachToken: 0,
     coachPokeCount: 0,
     soundEnabled: true,
@@ -117,8 +123,13 @@
     coachCard: document.getElementById('coach-card'),
     coach3dStage: document.getElementById('coach-3d-stage'),
     coachPersonaSwitcher: document.getElementById('coach-persona-switcher'),
+    coachAiBadge: document.getElementById('coach-ai-badge'),
     coachMoodPill: document.getElementById('coach-mood-pill'),
+    coachSpeechBubble: document.getElementById('coach-speech-bubble'),
     coachComment: document.getElementById('coach-comment'),
+    coachAskForm: document.getElementById('coach-ask-form'),
+    coachAskInput: document.getElementById('coach-ask-input'),
+    btnCoachAsk: document.getElementById('btn-coach-ask'),
     btnCoachVoice: document.getElementById('btn-coach-voice'),
     coachVoiceIcon: document.getElementById('coach-voice-icon'),
     coachVoiceLabel: document.getElementById('coach-voice-label'),
@@ -989,13 +1000,106 @@
 
   function getCoachSpokenPayload() {
     if (!state.coachEnabled) return null;
+    if (state.coachCustomReply && state.coachCustomReply.text) {
+      return { text: state.coachCustomReply.text, tier: state.coachCustomReply.tier || 'good' };
+    }
     if (!state.coachEval) {
       return { text: t('coachIdle'), tier: 'idle' };
     }
     const ev = state.coachEval;
+    if (ev.aiComment && ev.aiLang === state.lang) {
+      return { text: ev.aiComment, tier: ev.tier || 'good' };
+    }
     const formatted = ChessI18n.formatCoachEval(ev, getDisplayName(ev.color));
     if (!formatted) return null;
     return { text: formatted.comment, tier: formatted.tier };
+  }
+
+  function renderCoachAiBadge() {
+    if (!dom.coachAiBadge) return;
+    const active = state.coachEnabled && state.coachAiStatus === 'enabled';
+    dom.coachAiBadge.classList.toggle('hidden', !active);
+    if (active) {
+      dom.coachAiBadge.textContent = t('coachAiBadge');
+      dom.coachAiBadge.title = t('coachAiBadgeTitle', { model: state.coachAiModel || 'OpenAI' });
+    }
+  }
+
+  function canUseCoachEndpoint() {
+    if (typeof window === 'undefined' || typeof window.fetch !== 'function') return false;
+    const proto = window.location && window.location.protocol;
+    return proto === 'https:' || proto === 'http:';
+  }
+
+  async function probeOpenAICoachStatus() {
+    if (!canUseCoachEndpoint()) {
+      state.coachAiStatus = 'disabled';
+      renderCoachAiBadge();
+      return;
+    }
+    try {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = setTimeout(() => {
+        if (controller) controller.abort();
+      }, 4500);
+      const resp = await fetch('/api/coach', {
+        method: 'GET',
+        signal: controller ? controller.signal : undefined,
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        state.coachAiStatus = 'disabled';
+      } else {
+        const data = await resp.json().catch(() => null);
+        if (data && data.enabled) {
+          state.coachAiStatus = 'enabled';
+          state.coachAiModel = data.model || 'OpenAI';
+        } else {
+          state.coachAiStatus = 'disabled';
+        }
+      }
+    } catch (_) {
+      state.coachAiStatus = 'disabled';
+    }
+    renderCoachAiBadge();
+  }
+
+  async function requestOpenAICoach(mode, context, question, timeoutMs) {
+    if (!canUseCoachEndpoint()) return { ok: false, code: 'OFFLINE' };
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+    }, timeoutMs || 7000);
+    try {
+      const resp = await fetch('/api/coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode,
+          lang: state.lang,
+          context,
+          question: question || '',
+        }),
+        signal: controller ? controller.signal : undefined,
+      });
+      clearTimeout(timer);
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 503 && data && data.code === 'NOT_CONFIGURED') {
+        state.coachAiStatus = 'disabled';
+        renderCoachAiBadge();
+        return { ok: false, code: 'NOT_CONFIGURED' };
+      }
+      if (!resp.ok || !data || !data.reply) {
+        return { ok: false, code: data.code || 'UPSTREAM_ERROR' };
+      }
+      state.coachAiStatus = 'enabled';
+      if (data.model) state.coachAiModel = data.model;
+      renderCoachAiBadge();
+      return { ok: true, reply: data.reply, model: data.model || '' };
+    } catch (_) {
+      clearTimeout(timer);
+      return { ok: false, code: 'NETWORK_ERROR' };
+    }
   }
 
   function handleCoachPoke() {
@@ -1047,6 +1151,12 @@
       });
     }
     renderCoachVoiceButton();
+    renderCoachAiBadge();
+    if (dom.coachSpeechBubble) {
+      dom.coachSpeechBubble.classList.toggle('is-thinking', state.coachEnabled && state.coachAiThinking);
+    }
+    if (dom.coachAskInput) dom.coachAskInput.disabled = state.coachAiThinking;
+    if (dom.btnCoachAsk) dom.btnCoachAsk.disabled = state.coachAiThinking;
     if (coach3D) coach3D.setVoiceEnabled(state.coachEnabled && state.coachVoiceEnabled);
 
     if (!state.coachEnabled) {
@@ -1058,16 +1168,37 @@
       return;
     }
 
+    if (state.coachCustomReply && state.coachCustomReply.text) {
+      const custom = state.coachCustomReply;
+      const tier = custom.tier || 'good';
+      dom.coachCard.classList.add(`tier-${tier}`);
+      if (coach3D) coach3D.setMood(tier, Boolean(animateAvatar));
+      if (custom.badgeText) {
+        dom.coachMoodPill.textContent = custom.badgeText;
+        dom.coachMoodPill.classList.add(`tier-${tier}`);
+        dom.coachMoodPill.classList.remove('hidden');
+      } else {
+        dom.coachMoodPill.classList.add('hidden');
+      }
+      dom.coachComment.textContent = custom.text;
+      if (speakNow) {
+        speakCoachLine(custom.text, tier, { withSfx: true, interrupt: Boolean(custom.interrupt) });
+      }
+      return;
+    }
+
     const ev = state.coachEval;
     if (!ev) {
       dom.coachMoodPill.classList.add('hidden');
-      dom.coachComment.textContent = t('coachIdle');
+      dom.coachComment.textContent = state.coachAiThinking ? t('coachThinking') : t('coachIdle');
       if (coach3D) coach3D.setMood('idle', false);
       return;
     }
 
     const formatted = ChessI18n.formatCoachEval(ev, getDisplayName(ev.color));
     if (!formatted) return;
+
+    const spokenText = ev.aiComment && ev.aiLang === state.lang ? ev.aiComment : formatted.comment;
 
     dom.coachCard.classList.add(`tier-${formatted.tier}`);
     if (coach3D) {
@@ -1078,16 +1209,19 @@
     dom.coachMoodPill.textContent = formatted.badge;
     dom.coachMoodPill.classList.add(`tier-${formatted.tier}`);
     dom.coachMoodPill.classList.remove('hidden');
-    dom.coachComment.textContent = formatted.comment;
+    dom.coachComment.textContent = spokenText;
 
     if (speakNow) {
-      speakCoachLine(formatted.comment, formatted.tier, { withSfx: true, interrupt: false });
+      speakCoachLine(spokenText, formatted.tier, { withSfx: true, interrupt: false });
     }
   }
 
   function clearCoachEval() {
     state.coachToken++;
+    state.coachAiSeq++;
     state.coachEval = null;
+    state.coachCustomReply = null;
+    state.coachAiThinking = false;
     stopCoachSpeech();
   }
 
@@ -1111,10 +1245,121 @@
       if (resetToken !== state.coachToken || !state.coachEnabled) return;
       const ev = ChessCoach.evaluateMove(evalSnapshot, moveRecord, { perspectiveColor });
       if (resetToken !== state.coachToken || !state.coachEnabled || !ev) return;
+
+      state.coachCustomReply = null;
       state.coachEval = ev;
       renderBoard();
-      renderCoachCard(true, true);
+
+      const useOpenAI =
+        state.coachAiStatus === 'enabled' &&
+        Date.now() >= state.coachAiBackoffUntil &&
+        typeof ChessCoach.buildLLMContext === 'function';
+
+      if (!useOpenAI) {
+        state.coachAiThinking = false;
+        renderCoachCard(true, true);
+        return;
+      }
+
+      const seq = ++state.coachAiSeq;
+      state.coachAiThinking = true;
+      renderCoachCard(true, false);
+
+      const ctx = ChessCoach.buildLLMContext(evalSnapshot, {
+        gameMode: state.mode,
+        mySide: perspectiveColor,
+        perspective: ev.perspective || 'self',
+        evalResult: ev,
+        lastMoveRecord: moveRecord,
+      });
+
+      requestOpenAICoach('move', ctx, '', 5500).then((res) => {
+        if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
+        state.coachAiThinking = false;
+        if (res.ok && res.reply) {
+          ev.aiComment = res.reply;
+          ev.aiLang = state.lang;
+          renderCoachCard(false, true);
+        } else {
+          if (res.code === 'UPSTREAM_ERROR' || res.code === 'NETWORK_ERROR') {
+            state.coachAiBackoffUntil = Date.now() + 20000;
+          }
+          renderCoachCard(false, true);
+        }
+      });
     }, 55);
+  }
+
+  async function handleCoachAskSubmit(e) {
+    if (e) e.preventDefault();
+    if (!dom.coachAskInput || state.coachAiThinking) return;
+    const question = dom.coachAskInput.value.trim();
+    if (!question) {
+      showToast(t('coachAskEmptyHint'), 'warn');
+      dom.coachAskInput.focus();
+      return;
+    }
+
+    if (!state.coachEnabled) {
+      state.coachEnabled = true;
+      savePrefs();
+    }
+
+    const resetToken = state.coachToken;
+    const seq = ++state.coachAiSeq;
+    dom.coachAskInput.value = '';
+    state.coachAiThinking = true;
+    state.coachCustomReply = {
+      text: t('coachThinking'),
+      tier: 'good',
+      badgeText: t('coachBadge_aiAnswer'),
+      interrupt: false,
+    };
+    renderCoachCard(false, false);
+
+    const ctx =
+      typeof ChessCoach !== 'undefined' && typeof ChessCoach.buildLLMContext === 'function'
+        ? ChessCoach.buildLLMContext(state.engine, {
+            gameMode: state.mode,
+            mySide: getCoachPerspectiveColor(),
+            perspective: 'self',
+            evalResult: state.coachEval,
+            lastMoveRecord:
+              state.engine.history.length > 0
+                ? state.engine.history[state.engine.history.length - 1]
+                : null,
+          })
+        : {};
+
+    const res = await requestOpenAICoach('ask', ctx, question, 11000);
+    if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
+
+    state.coachAiThinking = false;
+    if (res.ok && res.reply) {
+      state.coachCustomReply = {
+        text: res.reply,
+        tier: 'good',
+        badgeText: t('coachBadge_aiAnswer'),
+        interrupt: true,
+      };
+      renderCoachCard(true, true);
+    } else if (res.code === 'NOT_CONFIGURED') {
+      state.coachCustomReply = {
+        text: t('coachAskNeedKey'),
+        tier: 'inaccuracy',
+        badgeText: t('coachBadge_aiAnswer'),
+        interrupt: false,
+      };
+      renderCoachCard(true, false);
+    } else {
+      state.coachCustomReply = {
+        text: t('coachAskError'),
+        tier: 'inaccuracy',
+        badgeText: t('coachBadge_aiAnswer'),
+        interrupt: false,
+      };
+      renderCoachCard(true, false);
+    }
   }
 
   function renderTeachStatus() {
@@ -1779,6 +2024,49 @@
     state.legalTargets = [];
     renderBoard();
     renderStatusCard();
+
+    if (
+      state.coachEnabled &&
+      state.coachAiStatus === 'enabled' &&
+      typeof ChessCoach !== 'undefined' &&
+      typeof ChessCoach.buildLLMContext === 'function'
+    ) {
+      const resetToken = state.coachToken;
+      const seq = ++state.coachAiSeq;
+      state.coachAiThinking = true;
+      state.coachCustomReply = {
+        text: t('coachThinking'),
+        tier: 'excellent',
+        badgeText: t('coachBadge_hint'),
+        interrupt: false,
+      };
+      renderCoachCard(false, false);
+
+      const ctx = ChessCoach.buildLLMContext(state.engine, {
+        gameMode: state.mode,
+        mySide: getCoachPerspectiveColor(),
+        perspective: 'self',
+        hintMove: best,
+        hintReason: ChessI18n.formatHint(info),
+      });
+
+      requestOpenAICoach('hint', ctx, '', 6500).then((res) => {
+        if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
+        state.coachAiThinking = false;
+        if (res.ok && res.reply) {
+          state.coachCustomReply = {
+            text: res.reply,
+            tier: 'excellent',
+            badgeText: t('coachBadge_hint'),
+            interrupt: true,
+          };
+          renderCoachCard(true, true);
+        } else {
+          state.coachCustomReply = null;
+          renderCoachCard(false, false);
+        }
+      });
+    }
   }
 
   // =========================================================
@@ -3603,6 +3891,10 @@
       });
     }
 
+    if (dom.coachAskForm) {
+      dom.coachAskForm.addEventListener('submit', handleCoachAskSubmit);
+    }
+
     if (dom.coach3dStage) {
       dom.coach3dStage.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -3788,6 +4080,7 @@
 
   function applyLanguage(lang) {
     stopCoachSpeech();
+    state.coachCustomReply = null;
     state.lang = ChessI18n.setLang(lang);
     populateGuideModal();
     renderAll();
@@ -3817,6 +4110,7 @@
     bindEvents();
     bindLanEvents();
     applyLanguage(state.lang);
+    probeOpenAICoachStatus();
 
     if (restoredLan) {
       startLanAutoReconnect(

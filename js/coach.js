@@ -307,8 +307,261 @@
       tier, // 'brilliant' | 'excellent' | 'good' | 'inaccuracy' | 'blunder'
       flavor,
       loss: Math.round(loss),
+      playedScore: Math.round(playedScore),
+      bestScore: Math.round(bestScore),
+      bestMove:
+        bestMove && !playedBest
+          ? {
+              from: { row: bestMove.from.row, col: bestMove.from.col },
+              to: { row: bestMove.to.row, col: bestMove.to.col },
+              pieceType: bestMove.piece ? bestMove.piece.type : null,
+              capturedType: bestMove.captured ? bestMove.captured.type : null,
+              promotion: bestMove.promotion || null,
+            }
+          : null,
       variantSeed,
     };
+  }
+
+  const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const PIECE_EN = { k: 'King', q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight', p: 'Pawn' };
+  const PIECE_CODE = { k: 'K', q: 'Q', r: 'R', b: 'B', n: 'N', p: 'P' };
+
+  function sqName(row, col) {
+    return `${FILES[col] || '?'}${8 - row}`;
+  }
+
+  function formatMoveCompact(m) {
+    if (!m || !m.from || !m.to) return '';
+    if (m.isCastle === 'K') return 'O-O';
+    if (m.isCastle === 'Q') return 'O-O-O';
+    const pType = (m.piece && m.piece.type) || m.pieceType || 'p';
+    const pLabel = PIECE_EN[pType] || 'Piece';
+    const capType = (m.captured && m.captured.type) || m.capturedType || null;
+    const from = sqName(m.from.row, m.from.col);
+    const to = sqName(m.to.row, m.to.col);
+    let out = `${pLabel} ${from} -> ${to}`;
+    if (capType) out += ` (captures ${PIECE_EN[capType] || capType})`;
+    if (m.promotion) out += ` (promotes to ${PIECE_EN[m.promotion] || m.promotion})`;
+    if (m.givesCheckmate) out += ' #checkmate';
+    else if (m.givesCheck) out += ' +check';
+    return out;
+  }
+
+  function describeBoardPieces(engine) {
+    const white = [];
+    const black = [];
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = engine.getPiece(r, c);
+        if (!p) continue;
+        const token = `${PIECE_CODE[p.type] || '?'}${sqName(r, c)}`;
+        if (p.color === 'w') white.push(token);
+        else black.push(token);
+      }
+    }
+    return `White: ${white.join(', ')} | Black: ${black.join(', ')}`;
+  }
+
+  function computeMaterialSummary(engine) {
+    const vals = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+    let w = 0;
+    let b = 0;
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = engine.getPiece(r, c);
+        if (!p) continue;
+        if (p.color === 'w') w += vals[p.type] || 0;
+        else b += vals[p.type] || 0;
+      }
+    }
+    const diff = w - b;
+    if (diff === 0) return `Material equal (White ${w} vs Black ${b})`;
+    return diff > 0
+      ? `White ahead by +${diff} points (White ${w} vs Black ${b})`
+      : `Black ahead by +${-diff} points (White ${w} vs Black ${b})`;
+  }
+
+  function findPinnedPieces(engine) {
+    const pins = [];
+    const colors = ['w', 'b'];
+    const clone = engine.clone();
+    for (const color of colors) {
+      if (clone.isInCheck(color)) continue;
+      let kingPos = null;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = clone.board[r][c];
+          if (p && p.color === color && p.type === 'k') {
+            kingPos = { row: r, col: c };
+            break;
+          }
+        }
+        if (kingPos) break;
+      }
+      if (!kingPos) continue;
+
+      const sideName = color === 'w' ? 'White' : 'Black';
+      const oppName = color === 'w' ? 'Black' : 'White';
+      const oppColor = color === 'w' ? 'b' : 'w';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = clone.board[r][c];
+          if (!p || p.color !== color || p.type === 'k') continue;
+          const dr = r - kingPos.row;
+          const dc = c - kingPos.col;
+          const aligned = dr === 0 || dc === 0 || Math.abs(dr) === Math.abs(dc);
+          if (!aligned) continue;
+
+          // Temporarily lift piece to see if the King becomes exposed to an enemy slider
+          clone.board[r][c] = null;
+          const exposed = clone.isInCheck(color);
+          clone.board[r][c] = p;
+          if (!exposed) continue;
+
+          // Trace ray beyond (r, c) to find the exact pinning enemy slider
+          const stepR = dr === 0 ? 0 : dr > 0 ? 1 : -1;
+          const stepC = dc === 0 ? 0 : dc > 0 ? 1 : -1;
+          let pr = r + stepR;
+          let pc = c + stepC;
+          let pinnerDesc = `${oppName} slider`;
+          while (pr >= 0 && pr < 8 && pc >= 0 && pc < 8) {
+            const q = clone.board[pr][pc];
+            if (q) {
+              if (q.color === oppColor) {
+                pinnerDesc = `${oppName} ${PIECE_EN[q.type]} on ${sqName(pr, pc)}`;
+              }
+              break;
+            }
+            pr += stepR;
+            pc += stepC;
+          }
+          pins.push(
+            `${sideName} ${PIECE_EN[p.type]} on ${sqName(r, c)} is absolutely pinned to ${sideName} King on ${sqName(kingPos.row, kingPos.col)} by ${pinnerDesc}`
+          );
+          if (pins.length >= 4) return pins;
+        }
+      }
+    }
+    return pins;
+  }
+
+  function findHangingPieces(engine) {
+    const hanging = [];
+    const clone = engine.clone();
+    const colors = ['w', 'b'];
+    for (const color of colors) {
+      const opp = color === 'w' ? 'b' : 'w';
+      const sideName = color === 'w' ? 'White' : 'Black';
+      const oppName = opp === 'w' ? 'White' : 'Black';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = clone.board[r][c];
+          if (!p || p.color !== color || p.type === 'k') continue;
+          const attacked = clone.isSquareAttacked(r, c, opp);
+          if (!attacked) continue;
+          const defended = clone.isSquareAttacked(r, c, color);
+          if (!defended) {
+            hanging.push(`${sideName} ${PIECE_EN[p.type]} on ${sqName(r, c)} is undefended and attacked by ${oppName}`);
+            if (hanging.length >= 6) return hanging;
+          }
+        }
+      }
+    }
+    return hanging;
+  }
+
+  function findTopMovesFast(engine, limit) {
+    if (!engine || !global.ChessAI) return [];
+    const clone = engine.clone();
+    const moves = clone.getAllLegalMoves(clone.turn);
+    if (moves.length === 0) return [];
+    const mover = clone.turn;
+
+    moves.sort((a, b) => {
+      const sa = (a.captured ? PIECE_VAL[a.captured.type] * 10 - PIECE_VAL[a.piece.type] : 0) + (a.promotion ? 800 : 0);
+      const sb = (b.captured ? PIECE_VAL[b.captured.type] * 10 - PIECE_VAL[b.piece.type] : 0) + (b.promotion ? 800 : 0);
+      return sb - sa;
+    });
+
+    const scored = [];
+    const deadline = Date.now() + 200;
+    for (let i = 0; i < moves.length; i++) {
+      if (i > 12 && Date.now() > deadline) break;
+      const m = moves[i];
+      const undo = clone.makeSearchMove(m);
+      const sc = quickEvalAfterMove(clone, mover, 1);
+      clone.unmakeSearchMove(m, undo);
+      scored.push({ move: m, score: sc });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit || 3).map((item) => {
+      const pawns = (item.score / 100).toFixed(1);
+      const scoreTag =
+        item.score >= 90000
+          ? 'mate threat'
+          : item.score <= -90000
+            ? 'allows mate'
+            : `eval ${item.score >= 0 ? '+' : ''}${pawns}`;
+      return `${formatMoveCompact(item.move)} [${scoreTag}]`;
+    });
+  }
+
+  function buildLLMContext(engine, options) {
+    if (!engine) return {};
+    const opts = options || {};
+    const status = engine.getGameStatus();
+    const recent = (engine.history || []).slice(-10).map((m, idx, arr) => {
+      const ply = engine.history.length - arr.length + idx + 1;
+      const num = Math.ceil(ply / 2);
+      const prefix = m.color === 'w' ? `${num}.` : `${num}...`;
+      return `${prefix} ${formatMoveCompact(m)}`;
+    });
+
+    const ctx = {
+      fen: typeof engine.toFEN === 'function' ? engine.toFEN() : '',
+      turn: engine.turn,
+      moveNumber: engine.fullMoveNumber || 1,
+      inCheck: engine.isInCheck(engine.turn),
+      gameMode: opts.gameMode || 'pvp',
+      mySide: opts.mySide || null,
+      perspective: opts.perspective || 'self',
+      gameStatus: status.isOver ? `${status.status}${status.winner ? ` (winner: ${status.winner === 'w' ? 'White' : 'Black'})` : ''}` : 'ongoing',
+      materialSummary: computeMaterialSummary(engine),
+      pieces: describeBoardPieces(engine),
+      recentMoves: recent,
+      hangingPieces: findHangingPieces(engine),
+      pinnedPieces: findPinnedPieces(engine),
+      topMoves: status.isOver ? [] : findTopMovesFast(engine, 3),
+    };
+
+    if (opts.evalResult && opts.lastMoveRecord) {
+      const ev = opts.evalResult;
+      const rec = opts.lastMoveRecord;
+      ctx.lastMove = {
+        notation: formatMoveCompact(rec),
+        side: rec.color,
+        tier: ev.tier,
+        flavor: ev.flavor,
+        centipawnLoss: ev.loss || 0,
+        betterAlternative: ev.bestMove ? formatMoveCompact(ev.bestMove) : '',
+        evalNote:
+          ev.loss >= 260
+            ? 'major tactical mistake'
+            : ev.loss >= 110
+              ? 'slight inaccuracy'
+              : 'solid or strong move',
+      };
+    }
+
+    if (opts.hintMove) {
+      ctx.hintMove = {
+        notation: formatMoveCompact(opts.hintMove),
+        reason: opts.hintReason || '',
+      };
+    }
+
+    return ctx;
   }
 
   /**
@@ -472,6 +725,7 @@
     evaluateMove,
     pickFreshSeed,
     classifyTargetsForSquare,
+    buildLLMContext,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

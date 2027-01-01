@@ -1037,6 +1037,18 @@ body.hide-zh-labels .piece-zh-tag {
   white-space: nowrap;
 }
 
+.coach-ai-badge {
+  font-size: clamp(11.5px, 0.72vw, 15px);
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2b8a57, #1c6b8c);
+  color: #fff;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(28, 107, 140, 0.22);
+}
+
 .coach-mood-pill.tier-brilliant { background: #028090; }
 .coach-mood-pill.tier-excellent { background: #1e8743; }
 .coach-mood-pill.tier-good { background: #468f56; }
@@ -1529,7 +1541,7 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .coach-speech-bubble {
@@ -1543,6 +1555,16 @@ body.hide-zh-labels .piece-zh-tag {
   border-radius: 12px;
   padding: 9px 10px 9px 12px;
   box-shadow: 0 2px 8px rgba(48, 32, 18, 0.05);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.coach-speech-bubble.is-thinking {
+  border-color: rgba(43, 138, 87, 0.42);
+  box-shadow: 0 0 0 2px rgba(43, 138, 87, 0.12);
+}
+
+.coach-speech-bubble.is-thinking .coach-comment {
+  opacity: 0.78;
 }
 
 .coach-speech-bubble::before {
@@ -1593,13 +1615,72 @@ body.hide-zh-labels .piece-zh-tag {
   transform: scale(0.92);
 }
 
-.coach-card.coach-off .coach-replay-btn {
+.coach-card.coach-off .coach-replay-btn,
+.coach-card.coach-off .coach-ask-form {
   display: none;
 }
 
 .coach-card.coach-off .coach-comment {
   color: var(--text-sub);
   font-size: 12.5px;
+}
+
+.coach-ask-form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.coach-ask-input {
+  flex: 1;
+  min-width: 0;
+  border: 1.5px solid var(--border-soft);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: clamp(13.5px, 0.82vw, 18px);
+  font-weight: 600;
+  padding: clamp(6px, 0.45vw, 9px) clamp(9px, 0.65vw, 13px);
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.coach-ask-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(47, 125, 77, 0.16);
+}
+
+.coach-ask-input:disabled {
+  opacity: 0.6;
+}
+
+.coach-ask-btn {
+  flex-shrink: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: clamp(13.5px, 0.82vw, 18px);
+  font-weight: 800;
+  padding: clamp(6px, 0.48vw, 10px) clamp(11px, 0.78vw, 16px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+
+.coach-ask-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.coach-ask-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.coach-ask-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* 设置区 */

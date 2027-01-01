@@ -23,7 +23,9 @@ chess/
 ├── package.json            # Node >= 22 deps for /api/tts only (msedge-tts, @vercel/functions)
 ├── .gitignore              # Ignores .vercel, node_modules/, .DS_Store, .env*, *.log
 ├── .vercelignore           # Excludes docs/, README*.md, AGENTS.md, node_modules from Vercel deploy
-├── api/tts.mjs             # Vercel Node.js Function: Microsoft Neural TTS + 7d CDN cache + metrics
+├── api/
+│   ├── coach.mjs           # Vercel Node.js Function: Engine-grounded OpenAI Coach (move/hint/ask) + metrics
+│   └── tts.mjs             # Vercel Node.js Function: Microsoft Neural TTS + 7d CDN cache + metrics
 ├── css/style.css           # Adaptive senior/kid-friendly UI, 3 themes, 3D Princess CSS rig
 ├── js/
 │   ├── coach_lines.js      # 1,014 curated funny coach lines (27 flavors × 6 languages)
@@ -74,7 +76,9 @@ for f in js/*.js api/tts.mjs; do node --check "$f" || exit 1; done
 vercel deploy --prod
 ```
 
-### Optional Environment Variables (`api/tts.mjs`)
+### Optional Environment Variables (`api/coach.mjs`, `api/tts.mjs`)
+- `OPENAI_API_KEY`: Optional. Enables the engine-grounded OpenAI Smart Coach (`/api/coach`: smart move critique, Hint tactical explanation, and interactive Q&A). Falls back cleanly to built-in local coach when unset.
+- `OPENAI_MODEL` / `OPENAI_BASE_URL`: Optional. Defaults to `gpt-4o-mini` and `https://api.openai.com/v1` (supports OpenAI-compatible endpoints).
 - `AZURE_SPEECH_KEY` & `AZURE_SPEECH_REGION`: Optional. When both are set, `/api/tts` uses the official Azure Speech REST API and automatically falls back to free `msedge-tts` on error.
 
 ---

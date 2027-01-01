@@ -220,6 +220,7 @@ chess/
 ├── .gitignore                 # 忽略 .vercel、node_modules、.DS_Store、.env
 ├── .vercelignore              # 部署到 Vercel 时自动忽略 docs/ 与 README 文档
 ├── api/
+│   ├── coach.mjs              # Vercel Serverless 云函数：引擎事实驱动的 OpenAI 智能助教（点评 / 支招讲解 / 提问）
 │   └── tts.mjs                # Vercel Serverless 云函数：微软神经网络配音 + 7天缓存 + 指标埋点
 ├── css/
 │   └── style.css              # 适老适童三栏布局、3套配色主题、3D公主骨骼与表情动画
@@ -289,6 +290,9 @@ vercel deploy --prod
 
 | 变量名 | 是否必填 | 说明 |
 | :--- | :---: | :--- |
+| `OPENAI_API_KEY` | 可选 | 开启 **OpenAI 智能助教**（`/api/coach`），基于本地引擎事实提供走法深度点评、走法提示原因讲解与棋局自由提问；未配置时自动降级为内置 1,014 条本地助教。 |
+| `OPENAI_MODEL` | 可选 | `/api/coach` 使用的模型名（默认 `gpt-4o-mini`，支持 `gpt-4.1-mini`、`gpt-4o` 等）。 |
+| `OPENAI_BASE_URL` | 可选 | 自定义 OpenAI 兼容接口地址（默认 `https://api.openai.com/v1`）。 |
 | `AZURE_SPEECH_KEY` | 可选 | Azure 认知服务语音订阅密钥（与 Region 同时配置后自动切换至官方 REST API） |
 | `AZURE_SPEECH_REGION` | 可选 | Azure 语音服务区域（如 `eastus`、`japaneast`、`southeastasia`） |
 
