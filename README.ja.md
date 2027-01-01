@@ -4,7 +4,6 @@
 
 **ビルド不要・ブラウザだけで完結する多言語チェスゲーム。親子やシニア世代でも見やすく遊べる大画面UI、Microsoft Neural TTS対応の3Dプリンセスコーチ、インタラクティブなレッスンモード、そしてサーバーレスWebRTC P2P＋自動E2EEリレー通信対戦を搭載しています。**
 
-[![Live Demo](https://img.shields.io/badge/オンラインで遊ぶ-chess--silk--delta.vercel.app-2f7d4d?style=for-the-badge&logo=vercel)](https://chess-silk-delta.vercel.app/?lang=ja)
 [![Vanilla JS](https://img.shields.io/badge/技術スタック-ゼロフレームワーク%20Vanilla%20JS-f7df1e?style=for-the-badge&logo=javascript&logoColor=222)](js/app.js)
 [![Languages](https://img.shields.io/badge/多言語対応-6言語-3b82f6?style=for-the-badge)](js/i18n.js)
 [![Multiplayer](https://img.shields.io/badge/通信対戦-WebRTC%20P2P%20%2B%20E2EEリレー-8b5cf6?style=for-the-badge)](js/lan.js)
@@ -305,5 +304,5 @@ vercel deploy --prod
 ---
 
 <div align="center">
-  <sub>親子で楽しむチェスの時間に ❤️ — いますぐプレイ：<a href="https://chess-silk-delta.vercel.app/?lang=ja">chess-silk-delta.vercel.app</a></sub>
+  <sub>親子で楽しむチェスの時間に ❤️</sub>
 </div>

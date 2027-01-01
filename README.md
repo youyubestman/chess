@@ -4,7 +4,6 @@
 
 **A zero-build, pure-browser multilingual chess game crafted for parents, kids, and seniors — featuring a 3D animated Princess Coach with Microsoft Neural TTS, interactive Teaching Mode, and zero-server WebRTC P2P multiplayer with automatic E2EE relay fallback.**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-chess--silk--delta.vercel.app-2f7d4d?style=for-the-badge&logo=vercel)](https://chess-silk-delta.vercel.app/?lang=en)
 [![Vanilla JS](https://img.shields.io/badge/Stack-Zero--Framework%20Vanilla%20JS-f7df1e?style=for-the-badge&logo=javascript&logoColor=222)](js/app.js)
 [![Languages](https://img.shields.io/badge/i18n-6%20Languages-3b82f6?style=for-the-badge)](js/i18n.js)
 [![Multiplayer](https://img.shields.io/badge/Multiplayer-WebRTC%20P2P%20%2B%20E2EE%20Relay-8b5cf6?style=for-the-badge)](js/lan.js)
@@ -322,5 +321,5 @@ You can deploy the repository root directly to any static host with **zero build
 ---
 
 <div align="center">
-  <sub>Made with ❤️ for family chess nights — Play now at <a href="https://chess-silk-delta.vercel.app/?lang=en">chess-silk-delta.vercel.app</a></sub>
+  <sub>Made with ❤️ for family chess nights</sub>
 </div>

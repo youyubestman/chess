@@ -4,7 +4,6 @@
 
 **一款零构建、纯浏览器运行的多语言亲子国际象棋游戏 —— 专为父母、孩子与长辈设计，内置 3D 虚拟公主助教与微软神经网络配音、交互式教学对战安全雷达，以及零服务端 WebRTC 直连 + 自动端到端加密中继联机。**
 
-[![在线试玩](https://img.shields.io/badge/在线试玩-chess--silk--delta.vercel.app-2f7d4d?style=for-the-badge&logo=vercel)](https://chess-silk-delta.vercel.app/?lang=zh)
 [![原生 JS](https://img.shields.io/badge/技术栈-零框架原生%20JS-f7df1e?style=for-the-badge&logo=javascript&logoColor=222)](js/app.js)
 [![多语言](https://img.shields.io/badge/多语言-6国语言自动识别-3b82f6?style=for-the-badge)](js/i18n.js)
 [![联机对战](https://img.shields.io/badge/联机-WebRTC直连%20%2B%20E2EE加密中继-8b5cf6?style=for-the-badge)](js/lan.js)
@@ -310,5 +309,5 @@ vercel deploy --prod
 ---
 
 <div align="center">
-  <sub>献给每一个温馨的亲子对弈时光 ❤️ — 立即开局：<a href="https://chess-silk-delta.vercel.app/?lang=zh">chess-silk-delta.vercel.app</a></sub>
+  <sub>献给每一个温馨的亲子对弈时光 ❤️</sub>
 </div>
