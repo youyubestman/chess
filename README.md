@@ -75,11 +75,11 @@
   - En Passant horizontal pin position (depths 1–4): `14 / 191 / 2,812 / 43,238`
 - Full move history stack supporting instant multi-step **Undo** and FEN serialization.
 
-### 2. AI Engine & Interactive Teaching Mode (`js/ai.js`, `js/coach.js`)
-- **Minimax + Alpha-Beta Pruning AI**:
-  - Material + piece-square positional tables, killer-move/capture ordering, and quiescence-safe tactical awareness.
-  - **3 AI Difficulty Levels**: `Easy` (beginner-friendly), `Medium` (balanced), and `Hard` (sharp tactical challenge).
-  - **Move Hint Engine**: Analyzes the best reply and explains *why* (capture, check, center control, development) in plain kid-friendly language.
+### 2. Stockfish 19 WASM AI Engine & Interactive Teaching Mode (`js/stockfish_adapter.js`, `js/ai.js`, `js/coach.js`)
+- **Stockfish 19 Lite Single-Threaded WASM (1.8 MB, Mobile-Ready)**:
+  - Lazy-loaded inside a background **Web Worker** (`vendor/stockfish/stockfish-19-lite-single.wasm`) with zero `COOP/COEP` or `SharedArrayBuffer` requirement — works smoothly on desktop, iOS Safari, Android Chrome, and WeChat WebViews, with automatic instant fallback to the built-in Minimax Alpha-Beta JS engine (`js/ai.js`).
+  - **Calibrated Difficulty Levels**: `Teaching` (`Skill 0, depth 2`), `Easy` (`Skill 1, depth 4`), `Medium` (`~1580 Elo`), and `Hard` (`~2450 Elo` Master strength).
+  - **Full-Strength MultiPV-3 Hints & Coach Grounding**: Powers both the **Hint** button and **OpenAI Smart Coach** Q&A with real Stockfish 19 top-3 evaluations and mate-in-N calculations.
 - **Teaching Match Mode (`Coaching`)**:
   - Pairs the player against a gentle **Teaching Bot** that plays natural, forgiving moves.
   - Selecting or dragging any own piece runs `ChessCoach.classifyTargetsForSquare()` to light up every destination square in real time:

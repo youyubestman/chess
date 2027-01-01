@@ -29,15 +29,18 @@ chess/
 ├── css/style.css           # Adaptive senior/kid-friendly UI, 3 themes, 3D Princess CSS rig
 ├── js/
 │   ├── coach_lines.js      # 1,014 curated funny coach lines (27 flavors × 6 languages)
-│   ├── i18n.js             # 6-language UI dictionary (385 keys), browser auto-detect & formatters
+│   ├── i18n.js             # 6-language UI dictionary (417 keys), browser auto-detect & formatters
 │   ├── pieces.js           # Crisp SVG piece generator + localized piece labels
 │   ├── sound.js            # Zero-asset Web Audio procedural wood & coach SFX
 │   ├── engine.js           # Pure FIDE chess engine (zero DOM dependencies)
-│   ├── ai.js               # Minimax + Alpha-Beta AI (3 levels) & hint analyzer
+│   ├── ai.js               # Fast local Minimax + Alpha-Beta AI fallback & hint analyzer
+│   ├── stockfish_adapter.js# Lazy Web Worker bridge for Stockfish 19 Lite single-threaded WASM
 │   ├── coach.js            # Move evaluator, MY-perspective reactions & Teaching safety radar
 │   ├── coach3d.js          # 3D Princess avatar (Ice/Snow), gaze tracking, lip-sync & speech queue
 │   ├── lan.js              # 6-digit MQTT signaling, WebRTC P2P, ECDH/AES-256-GCM relay, reconnect
 │   └── app.js              # Main app controller, UI rendering, drag/click, clocks & LAN protocol
+├── vendor/stockfish/       # Stockfish 19 Lite single-threaded WASM (1.8 MB, no COOP/COEP needed)
+├── vercel.json             # Immutable Cache-Control + application/wasm headers for /vendor/stockfish/*
 ├── docs/screenshots/       # Real live screenshots referenced by trilingual READMEs
 ├── README.md               # Default GitHub README (English)
 ├── README.ja.md            # Japanese README
@@ -52,10 +55,11 @@ Client scripts communicate via browser globals (`window.Chess*`) and **must** re
 4. `js/sound.js` (`ChessSound`)
 5. `js/engine.js` (`ChessEngine`)
 6. `js/ai.js` (`ChessAI` — uses `ChessEngine`)
-7. `js/coach.js` (`ChessCoach` — uses `ChessEngine`, `ChessAI`, `ChessI18n`)
-8. `js/coach3d.js` (`ChessCoach3D`)
-9. `js/lan.js` (`ChessLAN` — reads `ChessI18n`)
-10. `js/app.js` (IIFE controller consuming all modules above)
+7. `js/stockfish_adapter.js` (`ChessStockfish` — lazy Web Worker for Stockfish 19 Lite WASM)
+8. `js/coach.js` (`ChessCoach` — uses `ChessEngine`, `ChessAI`, `ChessI18n`)
+9. `js/coach3d.js` (`ChessCoach3D`)
+10. `js/lan.js` (`ChessLAN` — reads `ChessI18n`)
+11. `js/app.js` (IIFE controller consuming all modules above)
 
 ---
 

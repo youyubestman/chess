@@ -551,9 +551,22 @@
     dom.clockBottom.classList.toggle('low-time', state.remainingMs[bottomColor] <= 30000);
   }
 
+  function warmUpStockfishIfNeeded() {
+    if (
+      (state.mode === 'ai' || state.mode === 'teach') &&
+      typeof ChessStockfish !== 'undefined' &&
+      typeof ChessStockfish.init === 'function'
+    ) {
+      ChessStockfish.init();
+    }
+  }
+
   function cancelAI() {
     state.aiRequestToken++;
     state.aiThinking = false;
+    if (typeof ChessStockfish !== 'undefined' && typeof ChessStockfish.cancelActiveSearch === 'function') {
+      ChessStockfish.cancelActiveSearch();
+    }
   }
 
   // =========================================================
@@ -1581,6 +1594,24 @@
           })
         : {};
 
+    // Enrich OpenAI Q&A context with Stockfish 19 MultiPV-3 analysis when ready & not busy with an AI turn
+    if (
+      !state.aiThinking &&
+      !state.engine.getGameStatus().isOver &&
+      typeof ChessStockfish !== 'undefined' &&
+      ChessStockfish.getStatus() === 'ready'
+    ) {
+      try {
+        const sfAnalysis = await ChessStockfish.analyzePosition(state.engine.clone(), { profile: 'analyze' });
+        if (resetToken !== state.coachToken || seq !== state.coachAiSeq) return;
+        if (sfAnalysis && Array.isArray(sfAnalysis.candidates) && sfAnalysis.candidates.length > 0) {
+          ctx.topMoves = sfAnalysis.candidates
+            .map((c) => ChessStockfish.formatCandidateForLLM(c))
+            .filter(Boolean);
+        }
+      } catch (_) {}
+    }
+
     const res = await requestOpenAICoach('ask', ctx, question, 11000);
     if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
 
@@ -1886,20 +1917,50 @@
     renderStatusCard();
     renderControls();
 
-    const botLevel = state.mode === 'teach' ? 'easy' : state.aiLevel;
-    const thinkDelay = botLevel === 'easy' ? 420 : 450;
-    setTimeout(() => {
-      if (token !== state.aiRequestToken) return;
-      const best = ChessAI.findBestMove(state.engine, botLevel);
-      if (token !== state.aiRequestToken) return;
+    const sfLevel = state.mode === 'teach' ? 'teach' : state.aiLevel;
+    const fallbackLevel = state.mode === 'teach' ? 'easy' : state.aiLevel;
+    const minDelay = sfLevel === 'teach' || sfLevel === 'easy' ? 360 : 380;
+    const startedAt = Date.now();
+    const snapshot = state.engine.clone();
 
+    const applyChosenMove = (best) => {
+      if (token !== state.aiRequestToken) return;
       state.aiThinking = false;
       if (!best) {
         renderAll();
         return;
       }
       commitMove(best.from.row, best.from.col, best.to.row, best.to.col, best.promotion, false);
-    }, thinkDelay);
+    };
+
+    const runFallback = () => {
+      const waitLeft = Math.max(0, minDelay - (Date.now() - startedAt));
+      setTimeout(() => {
+        if (token !== state.aiRequestToken) return;
+        const best = ChessAI.findBestMove(state.engine, fallbackLevel);
+        applyChosenMove(best);
+      }, waitLeft);
+    };
+
+    if (typeof ChessStockfish !== 'undefined' && ChessStockfish.isSupported()) {
+      ChessStockfish.findBestMove(snapshot, sfLevel)
+        .then((res) => {
+          if (token !== state.aiRequestToken) return;
+          if (!res || !res.move) {
+            runFallback();
+            return;
+          }
+          const waitLeft = Math.max(0, minDelay - (Date.now() - startedAt));
+          setTimeout(() => applyChosenMove(res.move), waitLeft);
+        })
+        .catch(() => {
+          if (token !== state.aiRequestToken) return;
+          runFallback();
+        });
+      return;
+    }
+
+    runFallback();
   }
 
   // =========================================================
@@ -2228,6 +2289,7 @@
 
     saveGameState();
     renderAll();
+    warmUpStockfishIfNeeded();
     maybeTriggerAI();
   }
 
@@ -2269,10 +2331,38 @@
     renderAll();
   }
 
-  function handleHint() {
+  async function handleHint() {
     if (!isHumanTurn()) return;
-    const best = ChessAI.findBestMove(state.engine, 'hint');
-    if (!best) return;
+    const startPly = state.engine.history.length;
+    const startTurn = state.engine.turn;
+    const snapshot = state.engine.clone();
+
+    let best = null;
+    let sfCandidates = null;
+
+    if (typeof ChessStockfish !== 'undefined' && ChessStockfish.isSupported()) {
+      dom.btnHint.disabled = true;
+      try {
+        const sfRes = await ChessStockfish.analyzePosition(snapshot, { profile: 'hint' });
+        if (sfRes && sfRes.bestMove) {
+          best = sfRes.bestMove;
+          sfCandidates = sfRes.candidates || null;
+        }
+      } catch (_) {}
+      if (state.engine.history.length !== startPly || state.engine.turn !== startTurn || !isHumanTurn()) {
+        renderControls();
+        return;
+      }
+    }
+
+    if (!best) {
+      best = ChessAI.findBestMove(state.engine, 'hint');
+    }
+    if (!best) {
+      renderControls();
+      return;
+    }
+
     const info = ChessAI.analyzeHint(state.engine, best);
     state.hintMove = {
       from: best.from,
@@ -2283,6 +2373,7 @@
     state.legalTargets = [];
     renderBoard();
     renderStatusCard();
+    renderControls();
 
     if (
       isAiCoachAllowedInCurrentMode() &&
@@ -2309,6 +2400,11 @@
         hintMove: best,
         hintReason: ChessI18n.formatHint(info),
       });
+      if (sfCandidates && sfCandidates.length > 0 && typeof ChessStockfish !== 'undefined') {
+        ctx.topMoves = sfCandidates
+          .map((c) => ChessStockfish.formatCandidateForLLM(c))
+          .filter(Boolean);
+      }
 
       requestOpenAICoach('hint', ctx, '', 6500).then((res) => {
         if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
@@ -4413,6 +4509,7 @@
       state.gameOverShown = true;
     } else {
       ensureClockRunning();
+      warmUpStockfishIfNeeded();
       maybeTriggerAI();
     }
   }

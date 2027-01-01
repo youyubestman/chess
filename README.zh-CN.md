@@ -75,11 +75,11 @@
   - 吃过路兵水平牵制测试局面（1–4 层）：`14 / 191 / 2,812 / 43,238`
 - 内置完整走子历史栈，支持任意步数**悔棋**与 FEN 局面编码。
 
-### 2. AI 引擎与教学安全雷达（`js/ai.js`, `js/coach.js`）
-- **极小极大 + Alpha-Beta 剪枝 AI**：
-  - 结合子力价值表、棋子位置价值表与吃子排序，快速给出有棋理的应手。
-  - **三档人机难度**：`入门`、`进阶`、`大师`。
-  - **走法提示系统**：计算推荐走法并用通俗语言说明原因（吃子占优、将军、争夺中心、积极出子等）。
+### 2. Stockfish 19 WASM 棋力引擎与教学安全雷达（`js/stockfish_adapter.js`, `js/ai.js`, `js/coach.js`）
+- **Stockfish 19 单线程轻量版 WASM（仅 1.8 MB，手机浏览器全兼容）**：
+  - 进入人机/教学模式后在后台 **Web Worker**（`vendor/stockfish/stockfish-19-lite-single.wasm`）按需懒加载，无需 `COOP/COEP` 或 `SharedArrayBuffer`，全面兼容 iOS Safari、Android Chrome 与微信浏览器；首次加载中或离线时无缝兜底内置纯 JS 引擎（`js/ai.js`）。
+  - **精准梯度难度**：`教学对战`（Skill 0 / 2 层）、`入门`（Skill 1 / 4 层）、`进阶`（约 1580 Elo）、`大师`（约 2450 Elo 真大师级棋力）。
+  - **满血 MultiPV-3 走法提示与 AI 助教加持**：点击「走法提示」或在人机/教学模式向 OpenAI 助教提问时，自动调用 Stockfish 19 满血算出前 3 步最佳走法与精准胜率/杀棋步数。
 - **教学对战模式（`teach`）**：
   - 搭配温和的「教学电脑（温和陪练）」，让新手和小朋友敢想敢走。
   - 点击或拖动任意己方棋子时，调用 `ChessCoach.classifyTargetsForSquare()` 实时扫描所有合法落点：
