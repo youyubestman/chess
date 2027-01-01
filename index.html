@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>亲子国际象棋 · 多语言对弈棋盘</title>
-  <link rel="stylesheet" href="css/style.css?v=20270102c">
+  <link rel="stylesheet" href="css/style.css?v=20270102d">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -24,7 +24,7 @@
   </svg>
 
   <div class="app-shell">
-    <!-- 顶部栏：品牌 · 局内快捷设置 · 语言/配色/音效/课堂 -->
+    <!-- 顶部栏：品牌 · 局内自定义下拉设置 · 棋盘风格/语言/AI密钥/音效/课堂 -->
     <header class="top-bar">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">♔</div>
@@ -35,22 +35,45 @@
       </div>
 
       <div class="top-game-bar" role="group" data-i18n-aria="modeLabel" aria-label="对战模式">
-        <label class="top-select-wrap top-select-mode" data-i18n-title="modeLabel" title="对战模式">
-          <span class="top-pill-ico" aria-hidden="true">♟️</span>
-          <select id="mode-switcher" class="top-select" data-i18n-aria="modeLabel" aria-label="对战模式">
-            <option value="pvp" data-i18n="modePvp">双人同屏</option>
-            <option value="ai" data-i18n="modeAi">人机练习</option>
-            <option value="teach" data-i18n="modeTeach">教学对战</option>
-            <option value="lan" data-i18n="modeLan">联机对战</option>
-          </select>
-        </label>
+        <!-- 对战模式自定义下拉 -->
+        <div class="top-popover-anchor" id="mode-picker-wrap">
+          <button type="button" id="btn-mode-picker" class="top-menu-btn top-menu-mode" data-popover-target="mode-popover" data-i18n-title="modeLabel" data-i18n-aria="modeLabel" title="对战模式" aria-label="对战模式" aria-haspopup="listbox" aria-expanded="false">
+            <span id="mode-picker-icon" class="top-pill-ico" aria-hidden="true">👥</span>
+            <span id="mode-picker-label" class="top-menu-label" data-i18n="modePvp">双人同屏</span>
+            <svg class="top-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="mode-popover" class="top-menu-popover hidden" role="listbox" data-i18n-aria="modeLabel" aria-label="对战模式">
+            <div class="top-menu-heading" data-i18n="modeLabel">对战模式</div>
+            <button type="button" class="top-menu-item active" role="option" aria-selected="true" data-mode="pvp">
+              <span class="menu-item-ico" aria-hidden="true">👥</span>
+              <span class="menu-item-title" data-i18n="modePvp">双人同屏</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-mode="ai">
+              <span class="menu-item-ico" aria-hidden="true">🤖</span>
+              <span class="menu-item-title" data-i18n="modeAi">人机练习</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-mode="teach">
+              <span class="menu-item-ico" aria-hidden="true">🎓</span>
+              <span class="menu-item-title" data-i18n="modeTeach">教学对战</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-mode="lan">
+              <span class="menu-item-ico" aria-hidden="true">📡</span>
+              <span class="menu-item-title" data-i18n="modeLan">联机对战</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
 
         <div id="ai-options" class="top-inline-group hidden">
+          <!-- 电脑难度 + Elo 精细调节 -->
           <div class="top-popover-anchor" id="difficulty-picker-wrap">
-            <button type="button" id="btn-difficulty-picker" class="top-select-wrap top-difficulty-btn" data-i18n-title="aiLevelLabel" data-i18n-aria="aiLevelLabel" title="电脑难度" aria-label="电脑难度" aria-haspopup="dialog" aria-expanded="false">
+            <button type="button" id="btn-difficulty-picker" class="top-menu-btn" data-popover-target="difficulty-popover" data-i18n-title="aiLevelLabel" data-i18n-aria="aiLevelLabel" title="电脑难度" aria-label="电脑难度" aria-haspopup="dialog" aria-expanded="false">
               <span class="top-pill-ico" aria-hidden="true">🎯</span>
-              <span id="difficulty-picker-label" class="top-difficulty-label">进阶 1600</span>
-              <span class="top-caret" aria-hidden="true">▾</span>
+              <span id="difficulty-picker-label" class="top-menu-label top-difficulty-label">进阶 1600</span>
+              <svg class="top-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <div id="difficulty-popover" class="difficulty-popover hidden" role="dialog" data-i18n-aria="eloPopoverTitle" aria-label="电脑难度与 Elo 分数">
               <div class="diff-pop-head">
@@ -97,24 +120,61 @@
               </div>
             </div>
           </div>
-          <label class="top-select-wrap" data-i18n-title="humanColorLabel" title="我方执棋">
-            <span id="human-color-icon" class="top-pill-ico" aria-hidden="true">♔</span>
-            <select id="human-color-switcher" class="top-select" data-i18n-aria="humanColorLabel" aria-label="我方执棋">
-              <option value="w" data-i18n="playWhite">执白先走</option>
-              <option value="b" data-i18n="playBlack">执黑后走</option>
-            </select>
-          </label>
+
+          <!-- 我方执棋自定义下拉 -->
+          <div class="top-popover-anchor" id="color-picker-wrap">
+            <button type="button" id="btn-color-picker" class="top-menu-btn" data-popover-target="color-popover" data-i18n-title="humanColorLabel" data-i18n-aria="humanColorLabel" title="我方执棋" aria-label="我方执棋" aria-haspopup="listbox" aria-expanded="false">
+              <span id="human-color-icon" class="color-token color-token-w" aria-hidden="true">♔</span>
+              <span id="color-picker-label" class="top-menu-label" data-i18n="playWhite">执白先走</span>
+              <svg class="top-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="color-popover" class="top-menu-popover hidden" role="listbox" data-i18n-aria="humanColorLabel" aria-label="我方执棋">
+              <div class="top-menu-heading" data-i18n="humanColorLabel">我方执棋</div>
+              <button type="button" class="top-menu-item active" role="option" aria-selected="true" data-color="w">
+                <span class="color-token color-token-w" aria-hidden="true">♔</span>
+                <span class="menu-item-title" data-i18n="playWhite">执白先走</span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" class="top-menu-item" role="option" aria-selected="false" data-color="b">
+                <span class="color-token color-token-b" aria-hidden="true">♚</span>
+                <span class="menu-item-title" data-i18n="playBlack">执黑后走</span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
         </div>
 
-        <label class="top-select-wrap" id="timer-select-wrap" data-i18n-title="timerLabel" title="计时方式">
-          <span class="top-pill-ico" aria-hidden="true">⏱️</span>
-          <select id="timer-switcher" class="top-select" data-i18n-aria="timerLabel" aria-label="计时方式">
-            <option value="0" data-i18n="timerNone">不限时</option>
-            <option value="10">10分</option>
-            <option value="15">15分</option>
-            <option value="30">30分</option>
-          </select>
-        </label>
+        <!-- 计时方式自定义下拉 -->
+        <div class="top-popover-anchor" id="timer-picker-wrap">
+          <button type="button" id="btn-timer-picker" class="top-menu-btn" data-popover-target="timer-popover" data-i18n-title="timerLabel" data-i18n-aria="timerLabel" title="计时方式" aria-label="计时方式" aria-haspopup="listbox" aria-expanded="false">
+            <span class="top-pill-ico" aria-hidden="true">⏱️</span>
+            <span id="timer-picker-label" class="top-menu-label" data-i18n="timerNone">不限时</span>
+            <svg class="top-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="timer-popover" class="top-menu-popover hidden" role="listbox" data-i18n-aria="timerLabel" aria-label="计时方式">
+            <div class="top-menu-heading" data-i18n="timerLabel">计时方式</div>
+            <button type="button" class="top-menu-item active" role="option" aria-selected="true" data-minutes="0">
+              <span class="menu-item-ico" aria-hidden="true">♾️</span>
+              <span class="menu-item-title" data-i18n="timerNone">不限时</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-minutes="10">
+              <span class="menu-item-ico" aria-hidden="true">⚡</span>
+              <span class="menu-item-title">10分</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-minutes="15">
+              <span class="menu-item-ico" aria-hidden="true">⏱️</span>
+              <span class="menu-item-title">15分</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-minutes="30">
+              <span class="menu-item-ico" aria-hidden="true">🕰️</span>
+              <span class="menu-item-title">30分</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
 
         <label class="top-toggle-pill is-active" id="zh-labels-wrap" data-i18n-title="toggleLabels" title="棋子名称标注">
           <input type="checkbox" id="toggle-zh-labels" checked>
@@ -132,33 +192,94 @@
       </div>
 
       <div class="top-actions">
-        <label class="lang-select-wrap" data-i18n-title="langAria" title="选择界面语言">
-          <span class="lang-globe" aria-hidden="true">🌐</span>
-          <select id="lang-switcher" class="lang-select" data-i18n-aria="langAria" aria-label="选择界面语言">
-            <option value="zh">简体中文</option>
-            <option value="ja">日本語</option>
-            <option value="en">English</option>
-            <option value="fr">Français</option>
-            <option value="de">Deutsch</option>
-            <option value="es">Español</option>
-          </select>
-        </label>
-
-        <div class="theme-switcher" role="group" data-i18n-aria="themeGroupAria" aria-label="选择棋盘风格">
-          <button type="button" class="theme-chip" data-theme-choice="wood" data-i18n-title="themeWoodTitle" title="经典原木风格">
-            <span class="swatch swatch-wood"></span><span class="theme-chip-label" data-i18n="themeWood">原木</span>
+        <!-- 棋盘配色可视化下拉 -->
+        <div class="top-popover-anchor" id="theme-picker-wrap">
+          <button type="button" id="btn-theme-picker" class="top-menu-btn top-theme-btn" data-popover-target="theme-popover" data-i18n-title="themeGroupAria" data-i18n-aria="themeGroupAria" title="选择棋盘风格" aria-label="选择棋盘风格" aria-haspopup="listbox" aria-expanded="false">
+            <span id="theme-picker-swatch" class="mini-board-swatch mini-board-forest" aria-hidden="true"></span>
+            <span id="theme-picker-label" class="top-menu-label" data-i18n="themeForest">森林</span>
+            <svg class="top-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          <button type="button" class="theme-chip active" data-theme-choice="forest" data-i18n-title="themeForestTitle" title="森林绿意风格">
-            <span class="swatch swatch-forest"></span><span class="theme-chip-label" data-i18n="themeForest">森林</span>
-          </button>
-          <button type="button" class="theme-chip" data-theme-choice="ocean" data-i18n-title="themeOceanTitle" title="星空蔚蓝风格">
-            <span class="swatch swatch-ocean"></span><span class="theme-chip-label" data-i18n="themeOcean">蔚蓝</span>
-          </button>
+          <div id="theme-popover" class="top-menu-popover popover-align-right theme-popover hidden" role="listbox" data-i18n-aria="themeGroupAria" aria-label="选择棋盘风格">
+            <div class="top-menu-heading" data-i18n="themeGroupAria">选择棋盘风格</div>
+            <button type="button" class="top-menu-item theme-menu-item" role="option" aria-selected="false" data-theme-choice="wood">
+              <span class="theme-board-preview preview-wood" aria-hidden="true"></span>
+              <span class="theme-item-text">
+                <strong data-i18n="themeWood">原木</strong>
+                <small data-i18n="themeWoodTitle">经典原木风格</small>
+              </span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item theme-menu-item active" role="option" aria-selected="true" data-theme-choice="forest">
+              <span class="theme-board-preview preview-forest" aria-hidden="true"></span>
+              <span class="theme-item-text">
+                <strong data-i18n="themeForest">森林</strong>
+                <small data-i18n="themeForestTitle">森林绿意风格</small>
+              </span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item theme-menu-item" role="option" aria-selected="false" data-theme-choice="ocean">
+              <span class="theme-board-preview preview-ocean" aria-hidden="true"></span>
+              <span class="theme-item-text">
+                <strong data-i18n="themeOcean">蔚蓝</strong>
+                <small data-i18n="themeOceanTitle">星空蔚蓝风格</small>
+              </span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
         </div>
 
-        <button type="button" id="btn-sound" class="pill-btn" data-i18n-title="soundTitle" title="开关落子音效">
+        <!-- 界面语言自定义下拉 -->
+        <div class="top-popover-anchor" id="lang-picker-wrap">
+          <button type="button" id="btn-lang-picker" class="top-menu-btn" data-popover-target="lang-popover" data-i18n-title="langAria" data-i18n-aria="langAria" title="选择界面语言" aria-label="选择界面语言" aria-haspopup="listbox" aria-expanded="false">
+            <span class="top-pill-ico" aria-hidden="true">🌐</span>
+            <span id="lang-picker-label" class="top-menu-label">简体中文</span>
+            <svg class="top-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="lang-popover" class="top-menu-popover popover-align-right hidden" role="listbox" data-i18n-aria="langAria" aria-label="选择界面语言">
+            <div class="top-menu-heading" data-i18n="langAria">选择界面语言</div>
+            <button type="button" class="top-menu-item active" role="option" aria-selected="true" data-lang="zh">
+              <span class="lang-code-tag">ZH</span>
+              <span class="menu-item-title">简体中文</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-lang="ja">
+              <span class="lang-code-tag">JA</span>
+              <span class="menu-item-title">日本語</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-lang="en">
+              <span class="lang-code-tag">EN</span>
+              <span class="menu-item-title">English</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-lang="fr">
+              <span class="lang-code-tag">FR</span>
+              <span class="menu-item-title">Français</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-lang="de">
+              <span class="lang-code-tag">DE</span>
+              <span class="menu-item-title">Deutsch</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="top-menu-item" role="option" aria-selected="false" data-lang="es">
+              <span class="lang-code-tag">ES</span>
+              <span class="menu-item-title">Español</span>
+              <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- OpenAI 密钥配置按钮（移至顶栏） -->
+        <button type="button" id="btn-coach-ai-settings" class="pill-btn top-ai-btn" data-i18n-title="aiSettingsBtnTitle" data-i18n-aria="aiSettingsBtnTitle" title="配置 OpenAI API Key" aria-label="配置 OpenAI API Key">
+          <span class="top-pill-ico" aria-hidden="true">✨</span>
+          <span class="top-ai-label" data-i18n="topAiKeyBtn">AI 密钥</span>
+          <span class="top-ai-dot" aria-hidden="true"></span>
+        </button>
+
+        <button type="button" id="btn-sound" class="pill-btn top-sound-btn" data-i18n-title="soundTitle" title="开关落子音效">
           <span id="sound-icon" aria-hidden="true">🔊</span>
-          <span id="sound-label" data-i18n="soundOn">音效开</span>
+          <span id="sound-label" class="top-sound-label" data-i18n="soundOn">音效开</span>
         </button>
 
         <button type="button" id="btn-guide" class="pill-btn pill-accent">
@@ -350,7 +471,6 @@
               <button type="button" id="btn-coach-replay" class="coach-replay-btn" data-i18n-title="coachReplayTitle" data-i18n-aria="coachReplayTitle" title="再听一遍配音" aria-label="再听一遍配音">▶</button>
             </div>
             <form id="coach-ask-form" class="coach-ask-form hidden">
-              <button type="button" id="btn-coach-ai-settings" class="coach-ai-settings-btn" data-i18n-title="aiSettingsBtnTitle" data-i18n-aria="aiSettingsBtnTitle" title="配置 OpenAI API Key" aria-label="配置 OpenAI API Key">⚙️</button>
               <button type="button" id="btn-coach-mic" class="coach-mic-btn" data-i18n-title="coachMicTitle" data-i18n-aria="coachMicTitle" title="点一下说话提问（支持 OpenAI 语音识别）" aria-label="点一下说话提问（支持 OpenAI 语音识别）">🎤</button>
               <input type="text" id="coach-ask-input" class="coach-ask-input" maxlength="160" data-i18n-placeholder="coachAskPlaceholder" placeholder="问助教：下一步怎么走？哪里有危险？" autocomplete="off">
               <button type="submit" id="btn-coach-ask" class="coach-ask-btn" data-i18n="coachAskBtn">提问</button>
@@ -666,7 +786,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270102c"></script>
+  <script src="js/i18n.js?v=20270102d"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270101l"></script>
@@ -675,6 +795,6 @@
   <script src="js/coach.js?v=20270101x"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270102c"></script>
+  <script src="js/app.js?v=20270102d"></script>
 </body>
 </html>

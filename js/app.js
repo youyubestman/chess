@@ -225,7 +225,11 @@
     btnCoachReplay: document.getElementById('btn-coach-replay'),
     toggleCoach: document.getElementById('toggle-coach'),
 
-    modeSwitcher: document.getElementById('mode-switcher'),
+    modePickerWrap: document.getElementById('mode-picker-wrap'),
+    btnModePicker: document.getElementById('btn-mode-picker'),
+    modePickerIcon: document.getElementById('mode-picker-icon'),
+    modePickerLabel: document.getElementById('mode-picker-label'),
+    modePopover: document.getElementById('mode-popover'),
     teachOptions: document.getElementById('teach-options'),
     teachStatusLine: document.getElementById('teach-status-line'),
     aiOptions: document.getElementById('ai-options'),
@@ -240,10 +244,24 @@
     eloNumberInput: document.getElementById('elo-number-input'),
     eloSlider: document.getElementById('elo-slider'),
     eloDescLine: document.getElementById('elo-desc-line'),
-    humanColorSwitcher: document.getElementById('human-color-switcher'),
+    colorPickerWrap: document.getElementById('color-picker-wrap'),
+    btnColorPicker: document.getElementById('btn-color-picker'),
     humanColorIcon: document.getElementById('human-color-icon'),
-    timerSwitcher: document.getElementById('timer-switcher'),
-    timerSelectWrap: document.getElementById('timer-select-wrap'),
+    colorPickerLabel: document.getElementById('color-picker-label'),
+    colorPopover: document.getElementById('color-popover'),
+    timerPickerWrap: document.getElementById('timer-picker-wrap'),
+    btnTimerPicker: document.getElementById('btn-timer-picker'),
+    timerPickerLabel: document.getElementById('timer-picker-label'),
+    timerPopover: document.getElementById('timer-popover'),
+    themePickerWrap: document.getElementById('theme-picker-wrap'),
+    btnThemePicker: document.getElementById('btn-theme-picker'),
+    themePickerSwatch: document.getElementById('theme-picker-swatch'),
+    themePickerLabel: document.getElementById('theme-picker-label'),
+    themePopover: document.getElementById('theme-popover'),
+    langPickerWrap: document.getElementById('lang-picker-wrap'),
+    btnLangPicker: document.getElementById('btn-lang-picker'),
+    langPickerLabel: document.getElementById('lang-picker-label'),
+    langPopover: document.getElementById('lang-popover'),
     toggleZhLabels: document.getElementById('toggle-zh-labels'),
     zhLabelsWrap: document.getElementById('zh-labels-wrap'),
     toggleAutoFlip: document.getElementById('toggle-auto-flip'),
@@ -259,7 +277,6 @@
     soundIcon: document.getElementById('sound-icon'),
     soundLabel: document.getElementById('sound-label'),
     btnGuide: document.getElementById('btn-guide'),
-    langSwitcher: document.getElementById('lang-switcher'),
 
     moveHistory: document.getElementById('move-history'),
     moveCountBadge: document.getElementById('move-count-badge'),
@@ -1422,6 +1439,7 @@
 
   function openAiSettingsModal() {
     if (!dom.aiSettingsModal) return;
+    closeAllTopPopovers();
     if (dom.aiKeyInput) {
       dom.aiKeyInput.value = state.coachAiLocal.apiKey || '';
       dom.aiKeyInput.type = 'password';
@@ -2282,6 +2300,50 @@
     }
   }
 
+  const MODE_UI_META = {
+    pvp: { icon: '👥', key: 'modePvp' },
+    ai: { icon: '🤖', key: 'modeAi' },
+    teach: { icon: '🎓', key: 'modeTeach' },
+    lan: { icon: '📡', key: 'modeLan' },
+  };
+
+  const THEME_UI_META = {
+    wood: { key: 'themeWood', swatchClass: 'mini-board-wood' },
+    forest: { key: 'themeForest', swatchClass: 'mini-board-forest' },
+    ocean: { key: 'themeOcean', swatchClass: 'mini-board-ocean' },
+  };
+
+  function getTopPopovers() {
+    return [
+      { btn: dom.btnModePicker, panel: dom.modePopover, wrap: dom.modePickerWrap },
+      { btn: dom.btnDifficultyPicker, panel: dom.difficultyPopover, wrap: dom.difficultyPickerWrap },
+      { btn: dom.btnColorPicker, panel: dom.colorPopover, wrap: dom.colorPickerWrap },
+      { btn: dom.btnTimerPicker, panel: dom.timerPopover, wrap: dom.timerPickerWrap },
+      { btn: dom.btnThemePicker, panel: dom.themePopover, wrap: dom.themePickerWrap },
+      { btn: dom.btnLangPicker, panel: dom.langPopover, wrap: dom.langPickerWrap },
+    ].filter((item) => item.btn && item.panel);
+  }
+
+  function closeAllTopPopovers(exceptPanel) {
+    getTopPopovers().forEach(({ btn, panel }) => {
+      if (panel === exceptPanel) return;
+      panel.classList.add('hidden');
+      btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function toggleTopPopover(btn, panel) {
+    if (!btn || !panel || btn.disabled) return;
+    const willOpen = panel.classList.contains('hidden');
+    closeAllTopPopovers(willOpen ? panel : null);
+    panel.classList.toggle('hidden', !willOpen);
+    btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  }
+
+  function hasOpenTopPopover() {
+    return getTopPopovers().some(({ panel }) => !panel.classList.contains('hidden'));
+  }
+
   function renderControls() {
     const status = state.engine.getGameStatus();
     const isBot = state.mode === 'ai' || state.mode === 'teach';
@@ -2300,8 +2362,10 @@
     const isLan = state.mode === 'lan';
     dom.lanOptions.classList.toggle('hidden', !isLan);
     const timerLocked = isLan && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected';
-    dom.timerSwitcher.disabled = timerLocked;
-    if (dom.timerSelectWrap) dom.timerSelectWrap.classList.toggle('disabled', timerLocked);
+    if (dom.btnTimerPicker) dom.btnTimerPicker.disabled = timerLocked;
+    if (timerLocked && dom.timerPopover && !dom.timerPopover.classList.contains('hidden')) {
+      closeAllTopPopovers();
+    }
     if (isLan) {
       const ready = lanIsReady();
       const busy = Boolean(state.lan.pendingOut || state.lan.pendingIn);
@@ -2313,29 +2377,98 @@
       dom.btnRestart.disabled = busy || (state.lan.phase === 'connected' && !ready);
     }
 
-    // Mode & settings visual sync (top bar dropdowns + Elo picker + toggle pills)
+    // Mode & settings visual sync (custom top bar popovers + toggle pills)
     const isBotMode = state.mode === 'ai' || state.mode === 'teach';
     dom.aiOptions.classList.toggle('hidden', !isBotMode);
-    if (!isBotMode) closeDifficultyPopover();
+    if (!isBotMode) {
+      if (dom.difficultyPopover) dom.difficultyPopover.classList.add('hidden');
+      if (dom.btnDifficultyPicker) dom.btnDifficultyPicker.setAttribute('aria-expanded', 'false');
+      if (dom.colorPopover) dom.colorPopover.classList.add('hidden');
+      if (dom.btnColorPicker) dom.btnColorPicker.setAttribute('aria-expanded', 'false');
+    }
     if (dom.teachOptions) dom.teachOptions.classList.toggle('hidden', state.mode !== 'teach');
     dom.autoFlipWrap.classList.toggle('hidden', state.mode !== 'pvp');
     renderTeachStatus();
 
-    dom.modeSwitcher.value = state.mode;
-    renderDifficultyPicker();
-    dom.humanColorSwitcher.value = state.humanColor;
-    if (dom.humanColorIcon) {
-      dom.humanColorIcon.textContent = state.humanColor === 'b' ? '♚' : '♔';
+    // Mode picker sync
+    const modeMeta = MODE_UI_META[state.mode] || MODE_UI_META.pvp;
+    if (dom.modePickerIcon) dom.modePickerIcon.textContent = modeMeta.icon;
+    if (dom.modePickerLabel) dom.modePickerLabel.textContent = t(modeMeta.key);
+    if (dom.modePopover) {
+      dom.modePopover.querySelectorAll('.top-menu-item').forEach((btn) => {
+        const active = btn.dataset.mode === state.mode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
     }
-    Array.from(dom.timerSwitcher.options).forEach((opt) => {
-      const mins = Number(opt.value);
-      if (mins > 0) {
-        opt.textContent = t('timerMin', { n: mins });
-      }
-    });
-    dom.timerSwitcher.value = String(state.timeMinutes);
 
-    if (dom.langSwitcher) dom.langSwitcher.value = state.lang;
+    renderDifficultyPicker();
+
+    // Human color picker sync
+    const isBlack = state.humanColor === 'b';
+    if (dom.humanColorIcon) {
+      dom.humanColorIcon.textContent = isBlack ? '♚' : '♔';
+      dom.humanColorIcon.classList.toggle('color-token-b', isBlack);
+      dom.humanColorIcon.classList.toggle('color-token-w', !isBlack);
+    }
+    if (dom.colorPickerLabel) {
+      dom.colorPickerLabel.textContent = isBlack ? t('playBlack') : t('playWhite');
+    }
+    if (dom.colorPopover) {
+      dom.colorPopover.querySelectorAll('.top-menu-item').forEach((btn) => {
+        const active = btn.dataset.color === state.humanColor;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+
+    // Timer picker sync
+    if (dom.timerPickerLabel) {
+      dom.timerPickerLabel.textContent =
+        state.timeMinutes === 0 ? t('timerNone') : t('timerMin', { n: state.timeMinutes });
+    }
+    if (dom.timerPopover) {
+      dom.timerPopover.querySelectorAll('.top-menu-item').forEach((btn) => {
+        const mins = Number(btn.dataset.minutes);
+        const active = mins === state.timeMinutes;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        const titleEl = btn.querySelector('.menu-item-title');
+        if (titleEl && mins > 0) {
+          titleEl.textContent = t('timerMin', { n: mins });
+        }
+      });
+    }
+
+    // Theme picker sync
+    const themeMeta = THEME_UI_META[state.theme] || THEME_UI_META.forest;
+    if (dom.themePickerSwatch) {
+      dom.themePickerSwatch.className = `mini-board-swatch ${themeMeta.swatchClass}`;
+    }
+    if (dom.themePickerLabel) {
+      dom.themePickerLabel.textContent = t(themeMeta.key);
+    }
+    if (dom.themePopover) {
+      dom.themePopover.querySelectorAll('.theme-menu-item').forEach((btn) => {
+        const active = btn.dataset.themeChoice === state.theme;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+
+    // Language picker sync
+    if (dom.langPickerLabel) {
+      const langMeta = ChessI18n.LANG_META[state.lang] || ChessI18n.LANG_META.zh;
+      dom.langPickerLabel.textContent = langMeta.label;
+    }
+    if (dom.langPopover) {
+      dom.langPopover.querySelectorAll('.top-menu-item').forEach((btn) => {
+        const active = btn.dataset.lang === state.lang;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+
     dom.toggleZhLabels.checked = state.showZhLabels;
     dom.toggleAutoFlip.checked = state.autoFlip;
     if (dom.zhLabelsWrap) dom.zhLabelsWrap.classList.toggle('is-active', state.showZhLabels);
@@ -2343,25 +2476,9 @@
     document.body.classList.toggle('hide-zh-labels', !state.showZhLabels);
     document.body.dataset.theme = state.theme;
 
-    document.querySelectorAll('.theme-chip').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.themeChoice === state.theme);
-    });
-
     dom.soundIcon.textContent = state.soundEnabled ? '🔊' : '🔇';
     dom.soundLabel.textContent = state.soundEnabled ? t('soundOn') : t('soundOff');
     ChessSound.setEnabled(state.soundEnabled);
-  }
-
-  function openDifficultyPopover() {
-    if (!dom.difficultyPopover || !dom.btnDifficultyPicker) return;
-    dom.difficultyPopover.classList.remove('hidden');
-    dom.btnDifficultyPicker.setAttribute('aria-expanded', 'true');
-  }
-
-  function closeDifficultyPopover() {
-    if (!dom.difficultyPopover || !dom.btnDifficultyPicker) return;
-    dom.difficultyPopover.classList.add('hidden');
-    dom.btnDifficultyPicker.setAttribute('aria-expanded', 'false');
   }
 
   function renderDifficultyPicker() {
@@ -4696,23 +4813,45 @@
     window.addEventListener('pointerup', onWindowPointerUp);
     window.addEventListener('pointercancel', onWindowPointerUp);
 
-    // Language switcher
-    if (dom.langSwitcher) {
-      dom.langSwitcher.addEventListener('change', () => {
+    // Unified custom top-bar popover triggers + outside-click close
+    getTopPopovers().forEach(({ btn, panel }) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleTopPopover(btn, panel);
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!hasOpenTopPopover()) return;
+      const inside = getTopPopovers().some(({ wrap }) => wrap && wrap.contains(e.target));
+      if (!inside) closeAllTopPopovers();
+    });
+
+    // Language custom dropdown menu
+    if (dom.langPopover) {
+      dom.langPopover.addEventListener('click', (e) => {
+        const btn = e.target.closest('.top-menu-item');
+        if (!btn || !btn.dataset.lang) return;
+        const nextLang = btn.dataset.lang;
+        closeAllTopPopovers();
+        if (nextLang === state.lang) return;
         state.langUserChosen = true;
-        applyLanguage(dom.langSwitcher.value);
+        applyLanguage(nextLang);
         savePrefs();
       });
     }
 
-    // Theme chips
-    document.querySelectorAll('.theme-chip').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    // Board theme visual dropdown menu
+    if (dom.themePopover) {
+      dom.themePopover.addEventListener('click', (e) => {
+        const btn = e.target.closest('.theme-menu-item');
+        if (!btn || !btn.dataset.themeChoice) return;
         state.theme = btn.dataset.themeChoice;
+        closeAllTopPopovers();
         savePrefs();
         renderControls();
       });
-    });
+    }
 
     // Sound toggle
     dom.btnSound.addEventListener('click', () => {
@@ -4723,66 +4862,62 @@
     });
 
     // Guide modal
-    dom.btnGuide.addEventListener('click', () => dom.guideModal.classList.remove('hidden'));
+    dom.btnGuide.addEventListener('click', () => {
+      closeAllTopPopovers();
+      dom.guideModal.classList.remove('hidden');
+    });
     dom.btnGuideClose.addEventListener('click', () => dom.guideModal.classList.add('hidden'));
     dom.btnGuideOk.addEventListener('click', () => dom.guideModal.classList.add('hidden'));
     dom.guideModal.addEventListener('click', (e) => {
       if (e.target === dom.guideModal) dom.guideModal.classList.add('hidden');
     });
 
-    // Mode switch (top bar <select> with safe confirm-cancel rollback)
-    dom.modeSwitcher.addEventListener('change', () => {
-      const nextMode = dom.modeSwitcher.value;
-      if (!nextMode || nextMode === state.mode) return;
-      const lanActive =
-        state.mode === 'lan' && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected';
-      const apply = () => {
-        if (state.mode === 'lan') {
-          lanDisconnect();
-          dom.lanModal.classList.add('hidden');
-        }
-        state.mode = nextMode;
-        if (nextMode === 'teach') {
-          // 教学对战默认孩子执白先走，且自动唤醒 3D 公主助教带教
-          state.humanColor = 'w';
-          state.flipped = false;
-          if (!state.coachEnabled) {
-            state.coachEnabled = true;
-            savePrefs();
+    // Mode custom dropdown menu
+    if (dom.modePopover) {
+      dom.modePopover.addEventListener('click', (e) => {
+        const btn = e.target.closest('.top-menu-item');
+        if (!btn || !btn.dataset.mode) return;
+        const nextMode = btn.dataset.mode;
+        closeAllTopPopovers();
+        if (nextMode === state.mode) return;
+        const lanActive =
+          state.mode === 'lan' && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected';
+        const apply = () => {
+          if (state.mode === 'lan') {
+            lanDisconnect();
+            dom.lanModal.classList.add('hidden');
           }
-        } else if (nextMode === 'ai') {
-          state.flipped = state.humanColor === 'b';
-        }
-        if (nextMode === 'lan') {
-          state.lan.phase = 'idle';
-          state.lan.peerName = '';
-          state.lan.myColor = state.lan.hostColorPref;
-        }
-        startNewGame();
-        if (nextMode === 'lan') openLanModal();
-      };
-      if (lanActive) {
-        dom.modeSwitcher.value = state.mode;
-        openConfirmModal(t('confirmLeaveLanTitle'), t('confirmLeaveLanMsg'), apply);
-      } else if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
-        dom.modeSwitcher.value = state.mode;
-        openConfirmModal(t('confirmSwitchModeTitle'), t('confirmSwitchModeMsg'), apply);
-      } else {
-        apply();
-      }
-    });
-
-    // AI & Teaching difficulty + fine-grained Elo popover (400-3000 Elo + 4 quick presets)
-    if (dom.btnDifficultyPicker) {
-      dom.btnDifficultyPicker.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (dom.difficultyPopover && dom.difficultyPopover.classList.contains('hidden')) {
-          openDifficultyPopover();
+          state.mode = nextMode;
+          if (nextMode === 'teach') {
+            // 教学对战默认孩子执白先走，且自动唤醒 3D 公主助教带教
+            state.humanColor = 'w';
+            state.flipped = false;
+            if (!state.coachEnabled) {
+              state.coachEnabled = true;
+              savePrefs();
+            }
+          } else if (nextMode === 'ai') {
+            state.flipped = state.humanColor === 'b';
+          }
+          if (nextMode === 'lan') {
+            state.lan.phase = 'idle';
+            state.lan.peerName = '';
+            state.lan.myColor = state.lan.hostColorPref;
+          }
+          startNewGame();
+          if (nextMode === 'lan') openLanModal();
+        };
+        if (lanActive) {
+          openConfirmModal(t('confirmLeaveLanTitle'), t('confirmLeaveLanMsg'), apply);
+        } else if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
+          openConfirmModal(t('confirmSwitchModeTitle'), t('confirmSwitchModeMsg'), apply);
         } else {
-          closeDifficultyPopover();
+          apply();
         }
       });
     }
+
+    // AI & Teaching difficulty + fine-grained Elo popover (400-3000 Elo + 4 quick presets)
     if (dom.difficultyPresets) {
       dom.difficultyPresets.addEventListener('click', (e) => {
         const btn = e.target.closest('.diff-preset-btn');
@@ -4828,56 +4963,54 @@
         }
       });
     }
-    document.addEventListener('click', (e) => {
-      if (
-        dom.difficultyPopover &&
-        !dom.difficultyPopover.classList.contains('hidden') &&
-        dom.difficultyPickerWrap &&
-        !dom.difficultyPickerWrap.contains(e.target)
-      ) {
-        closeDifficultyPopover();
-      }
-    });
 
-    // Human color in AI & Teaching modes
-    dom.humanColorSwitcher.addEventListener('change', () => {
-      const nextColor = dom.humanColorSwitcher.value;
-      if ((nextColor !== 'w' && nextColor !== 'b') || nextColor === state.humanColor) return;
-      const apply = () => {
-        state.humanColor = nextColor;
-        state.flipped = nextColor === 'b';
-        startNewGame();
-      };
-      if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
-        dom.humanColorSwitcher.value = state.humanColor;
-        openConfirmModal(t('confirmSwitchColorTitle'), t('confirmSwitchColorMsg'), apply);
-      } else {
-        apply();
-      }
-    });
+    // Human color custom dropdown menu
+    if (dom.colorPopover) {
+      dom.colorPopover.addEventListener('click', (e) => {
+        const btn = e.target.closest('.top-menu-item');
+        if (!btn || !btn.dataset.color) return;
+        const nextColor = btn.dataset.color;
+        closeAllTopPopovers();
+        if ((nextColor !== 'w' && nextColor !== 'b') || nextColor === state.humanColor) return;
+        const apply = () => {
+          state.humanColor = nextColor;
+          state.flipped = nextColor === 'b';
+          startNewGame();
+        };
+        if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
+          openConfirmModal(t('confirmSwitchColorTitle'), t('confirmSwitchColorMsg'), apply);
+        } else {
+          apply();
+        }
+      });
+    }
 
-    // Timer switch
-    dom.timerSwitcher.addEventListener('change', () => {
-      const mins = Number(dom.timerSwitcher.value);
-      if (Number.isNaN(mins) || mins === state.timeMinutes) return;
+    // Timer custom dropdown menu
+    if (dom.timerPopover) {
+      dom.timerPopover.addEventListener('click', (e) => {
+        const btn = e.target.closest('.top-menu-item');
+        if (!btn || btn.dataset.minutes === undefined) return;
+        const mins = Number(btn.dataset.minutes);
+        closeAllTopPopovers();
+        if (Number.isNaN(mins) || mins === state.timeMinutes) return;
 
-      if (state.engine.history.length === 0) {
-        resetClocks(mins);
-        saveGameState();
-        renderPlayerBars();
-        renderControls();
-      } else {
-        dom.timerSwitcher.value = String(state.timeMinutes);
-        openConfirmModal(
-          t('confirmTimerTitle'),
-          t('confirmTimerMsg', { time: mins === 0 ? t('timerNone') : t('timerPerSide', { n: mins }) }),
-          () => {
-            resetClocks(mins);
-            startNewGame();
-          }
-        );
-      }
-    });
+        if (state.engine.history.length === 0) {
+          resetClocks(mins);
+          saveGameState();
+          renderPlayerBars();
+          renderControls();
+        } else {
+          openConfirmModal(
+            t('confirmTimerTitle'),
+            t('confirmTimerMsg', { time: mins === 0 ? t('timerNone') : t('timerPerSide', { n: mins }) }),
+            () => {
+              resetClocks(mins);
+              startNewGame();
+            }
+          );
+        }
+      });
+    }
 
     // Toggles
     dom.toggleZhLabels.addEventListener('change', () => {
@@ -5166,7 +5299,7 @@
     // Keyboard shortcuts (Escape closes secondary modals & popovers)
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (dom.difficultyPopover && !dom.difficultyPopover.classList.contains('hidden')) closeDifficultyPopover();
+        if (hasOpenTopPopover()) closeAllTopPopovers();
         else if (!dom.confirmModal.classList.contains('hidden')) closeConfirmModal();
         else if (dom.aiSettingsModal && !dom.aiSettingsModal.classList.contains('hidden')) closeAiSettingsModal();
         else if (!dom.lanModal.classList.contains('hidden')) dom.lanModal.classList.add('hidden');
