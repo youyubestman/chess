@@ -1,0 +1,3837 @@
+(function () {
+  'use strict';
+
+  const STORAGE_PREFS_KEY = 'family_chess_prefs_v1';
+  const STORAGE_GAME_KEY = 'family_chess_game_v1';
+  const STORAGE_LAN_SESSION_KEY = 'family_chess_lan_session_v1';
+  const LAN_SESSION_TTL_MS = 30 * 60 * 1000;
+  const MAX_RECONNECT_ATTEMPTS = 12;
+  const RECONNECT_BACKOFF_MS = [500, 1500, 2500, 4000, 5000, 6000];
+
+  const t = (key, params) => ChessI18n.t(key, params);
+
+  const LEVEL_KEYS = {
+    easy: 'levelFullEasy',
+    medium: 'levelFullMedium',
+    hard: 'levelFullHard',
+  };
+
+  const state = {
+    engine: new ChessEngine(),
+    lang: ChessI18n.detectBrowserLang(),
+    langUserChosen: false,
+    mode: 'pvp', // 'pvp' | 'ai' | 'teach' | 'lan'
+    aiLevel: 'medium', // 'easy' | 'medium' | 'hard'
+    humanColor: 'w', // used in 'ai' and 'teach' modes
+    flipped: false,
+    autoFlip: false,
+    showZhLabels: true,
+    coachEnabled: true,
+    coachVoiceEnabled: true,
+    coachPersona: 'ice', // 'ice' (冰雪公主) | 'snow' (白雪公主)
+    coachEval: null,
+    coachToken: 0,
+    coachPokeCount: 0,
+    soundEnabled: true,
+    theme: 'forest',
+    playerNames: { w: '', b: '' },
+
+    // Interactive board selection
+    selected: null, // { row, col }
+    legalTargets: [], // moves from selected square
+    teachSafetyMap: null, // Map<"r,c", { level, reason }> in 'teach' mode
+    hintMove: null, // { from, to, text }
+    pendingPromotion: null, // { from, to, color }
+    aiThinking: false,
+    aiRequestToken: 0,
+    gameOverShown: false,
+
+    // Clock
+    timeMinutes: 0, // 0 = unlimited
+    remainingMs: { w: 0, b: 0 },
+    clockInterval: null,
+    lastClockTick: 0,
+
+    // Pointer drag state
+    drag: null,
+
+    // LAN peer-to-peer match state
+    lan: {
+      conn: null,
+      method: 'room', // 'room' (6位数字房间号) | 'manual' (离线连接码)
+      roomCode: '',
+      lastRoomCode: '',
+      phase: 'idle', // idle | hosting | joining | connected | reconnecting | disconnected
+      isHost: false,
+      ready: false,
+      everConnected: false,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      reconnectTimer: null,
+      myColor: 'w',
+      hostColorPref: 'w',
+      myName: '',
+      peerName: '',
+      pendingOut: null, // request I sent, awaiting reply
+      pendingIn: null, // request from peer, awaiting my reply
+      pendingOutPosKey: '', // board position key when outgoing request was sent
+      pendingInPosKey: '', // board position key when incoming request arrived
+      undoDeclinedCounts: Object.create(null), // posKey -> count of my undo requests declined here
+      peerUndoDeclinedCounts: Object.create(null), // posKey -> count of peer undo requests I declined here
+      overdueMs: 0,
+      unstable: false,
+      resumable: false,
+      resumeOnConnect: false,
+      connectTimer: null,
+      netStats: null,
+      netStatsTimer: null,
+    },
+  };
+
+  // DOM references
+  const dom = {
+    boardGrid: document.getElementById('board-grid'),
+    animLayer: document.getElementById('anim-layer'),
+    dragGhost: document.getElementById('drag-ghost'),
+
+    barTop: document.getElementById('player-bar-top'),
+    barBottom: document.getElementById('player-bar-bottom'),
+    avatarTop: document.getElementById('avatar-top'),
+    avatarBottom: document.getElementById('avatar-bottom'),
+    nameTop: document.getElementById('name-top'),
+    nameBottom: document.getElementById('name-bottom'),
+    sideBadgeTop: document.getElementById('side-badge-top'),
+    sideBadgeBottom: document.getElementById('side-badge-bottom'),
+    turnPillTop: document.getElementById('turn-pill-top'),
+    turnPillBottom: document.getElementById('turn-pill-bottom'),
+    capturedTop: document.getElementById('captured-top'),
+    capturedBottom: document.getElementById('captured-bottom'),
+    clockTop: document.getElementById('clock-top'),
+    clockBottom: document.getElementById('clock-bottom'),
+
+    statusCard: document.getElementById('status-card'),
+    statusTitle: document.getElementById('status-title'),
+    statusTip: document.getElementById('status-tip'),
+    roundCounter: document.getElementById('round-counter'),
+
+    coachCard: document.getElementById('coach-card'),
+    coach3dStage: document.getElementById('coach-3d-stage'),
+    coachPersonaSwitcher: document.getElementById('coach-persona-switcher'),
+    coachMoodPill: document.getElementById('coach-mood-pill'),
+    coachComment: document.getElementById('coach-comment'),
+    btnCoachVoice: document.getElementById('btn-coach-voice'),
+    coachVoiceIcon: document.getElementById('coach-voice-icon'),
+    coachVoiceLabel: document.getElementById('coach-voice-label'),
+    btnCoachReplay: document.getElementById('btn-coach-replay'),
+    toggleCoach: document.getElementById('toggle-coach'),
+
+    modeSwitcher: document.getElementById('mode-switcher'),
+    teachOptions: document.getElementById('teach-options'),
+    teachStatusLine: document.getElementById('teach-status-line'),
+    aiOptions: document.getElementById('ai-options'),
+    difficultySwitcher: document.getElementById('difficulty-switcher'),
+    humanColorSwitcher: document.getElementById('human-color-switcher'),
+    timerSwitcher: document.getElementById('timer-switcher'),
+    toggleZhLabels: document.getElementById('toggle-zh-labels'),
+    toggleAutoFlip: document.getElementById('toggle-auto-flip'),
+    autoFlipWrap: document.getElementById('auto-flip-wrap'),
+
+    btnUndo: document.getElementById('btn-undo'),
+    btnHint: document.getElementById('btn-hint'),
+    btnFlip: document.getElementById('btn-flip'),
+    btnRestart: document.getElementById('btn-restart'),
+    btnDraw: document.getElementById('btn-draw'),
+    btnResign: document.getElementById('btn-resign'),
+    btnSound: document.getElementById('btn-sound'),
+    soundIcon: document.getElementById('sound-icon'),
+    soundLabel: document.getElementById('sound-label'),
+    btnGuide: document.getElementById('btn-guide'),
+    langSwitcher: document.getElementById('lang-switcher'),
+
+    moveHistory: document.getElementById('move-history'),
+    moveCountBadge: document.getElementById('move-count-badge'),
+
+    promoModal: document.getElementById('promotion-modal'),
+    promoChoices: document.getElementById('promotion-choices'),
+    promoCancel: document.getElementById('promo-cancel'),
+
+    gameoverModal: document.getElementById('gameover-modal'),
+    gameoverEmoji: document.getElementById('gameover-emoji'),
+    gameoverTitle: document.getElementById('gameover-title'),
+    gameoverReason: document.getElementById('gameover-reason'),
+    gameoverStats: document.getElementById('gameover-stats'),
+    btnGameoverReview: document.getElementById('btn-gameover-review'),
+    btnGameoverAgain: document.getElementById('btn-gameover-again'),
+
+    confirmModal: document.getElementById('confirm-modal'),
+    confirmTitle: document.getElementById('confirm-title'),
+    confirmMessage: document.getElementById('confirm-message'),
+    btnConfirmCancel: document.getElementById('btn-confirm-cancel'),
+    btnConfirmOk: document.getElementById('btn-confirm-ok'),
+
+    guideModal: document.getElementById('guide-modal'),
+    guidePiecesGrid: document.getElementById('guide-pieces-grid'),
+    btnGuideClose: document.getElementById('btn-guide-close'),
+    btnGuideOk: document.getElementById('btn-guide-ok'),
+
+    lanOptions: document.getElementById('lan-options'),
+    lanDot: document.getElementById('lan-dot'),
+    lanStatusText: document.getElementById('lan-status-text'),
+    btnLanConnect: document.getElementById('btn-lan-connect'),
+    btnLanRetry: document.getElementById('btn-lan-retry'),
+    btnLanSwap: document.getElementById('btn-lan-swap'),
+    btnLanDisconnect: document.getElementById('btn-lan-disconnect'),
+    lanPending: document.getElementById('lan-pending'),
+    lanPendingText: document.getElementById('lan-pending-text'),
+    btnLanCancelReq: document.getElementById('btn-lan-cancel-req'),
+    lanNetPanel: document.getElementById('lan-net-panel'),
+    lanNetRoute: document.getElementById('lan-net-route'),
+    lanNetRtt: document.getElementById('lan-net-rtt'),
+    lanNetLocal: document.getElementById('lan-net-local'),
+    lanNetRemote: document.getElementById('lan-net-remote'),
+    lanNetLocalLabel: document.getElementById('lan-net-local-label'),
+    lanNetRemoteLabel: document.getElementById('lan-net-remote-label'),
+    lanNetNote: document.getElementById('lan-net-note'),
+
+    lanModal: document.getElementById('lan-modal'),
+    lanSubtitle: document.getElementById('lan-subtitle'),
+    btnLanClose: document.getElementById('btn-lan-close'),
+    btnLanBack: document.getElementById('btn-lan-back'),
+    btnLanDone: document.getElementById('btn-lan-done'),
+    lanError: document.getElementById('lan-error'),
+    lanViewChoose: document.getElementById('lan-view-choose'),
+    lanViewRoomHost: document.getElementById('lan-view-room-host'),
+    lanViewRoomGuest: document.getElementById('lan-view-room-guest'),
+    lanViewHost: document.getElementById('lan-view-host'),
+    lanViewGuest: document.getElementById('lan-view-guest'),
+    lanQuickPanel: document.getElementById('lan-quick-panel'),
+    lanManualPanel: document.getElementById('lan-manual-panel'),
+    btnLanToggleMethod: document.getElementById('btn-lan-toggle-method'),
+    lanNameInput: document.getElementById('lan-name-input'),
+    lanColorGroup: document.getElementById('lan-color-group'),
+    lanColorSwitcher: document.getElementById('lan-color-switcher'),
+    lanResumeWrap: document.getElementById('lan-resume-wrap'),
+    lanResume: document.getElementById('lan-resume'),
+    lanResumeText: document.getElementById('lan-resume-text'),
+    lanTimerNote: document.getElementById('lan-timer-note'),
+    btnLanRoomCreate: document.getElementById('btn-lan-room-create'),
+    lanRoomCodeIn: document.getElementById('lan-room-code-in'),
+    btnLanRoomJoin: document.getElementById('btn-lan-room-join'),
+    lanRoomCodeOut: document.getElementById('lan-room-code-out'),
+    btnCopyRoomCode: document.getElementById('btn-copy-room-code'),
+    btnShareRoomCode: document.getElementById('btn-share-room-code'),
+    lanRoomHostStatus: document.getElementById('lan-room-host-status'),
+    lanRoomJoiningCode: document.getElementById('lan-room-joining-code'),
+    lanRoomGuestStatus: document.getElementById('lan-room-guest-status'),
+    btnLanCreate: document.getElementById('btn-lan-create'),
+    btnLanJoin: document.getElementById('btn-lan-join'),
+    lanInviteOut: document.getElementById('lan-invite-out'),
+    btnCopyInvite: document.getElementById('btn-copy-invite'),
+    btnShareInvite: document.getElementById('btn-share-invite'),
+    lanAnswerIn: document.getElementById('lan-answer-in'),
+    btnPasteAnswer: document.getElementById('btn-paste-answer'),
+    btnLanHostConnect: document.getElementById('btn-lan-host-connect'),
+    lanHostStatus: document.getElementById('lan-host-status'),
+    lanInviteIn: document.getElementById('lan-invite-in'),
+    btnPasteInvite: document.getElementById('btn-paste-invite'),
+    btnLanGenAnswer: document.getElementById('btn-lan-gen-answer'),
+    lanGuestStep2: document.getElementById('lan-guest-step2'),
+    lanAnswerOut: document.getElementById('lan-answer-out'),
+    btnCopyAnswer: document.getElementById('btn-copy-answer'),
+    btnShareAnswer: document.getElementById('btn-share-answer'),
+    lanGuestStatus: document.getElementById('lan-guest-status'),
+
+    requestModal: document.getElementById('request-modal'),
+    requestTitle: document.getElementById('request-title'),
+    requestMessage: document.getElementById('request-message'),
+    btnRequestAccept: document.getElementById('btn-request-accept'),
+    btnRequestDecline: document.getElementById('btn-request-decline'),
+
+    btnGameoverSwap: document.getElementById('btn-gameover-swap'),
+    toast: document.getElementById('toast'),
+  };
+
+  let confirmCallback = null;
+
+  // =========================================================
+  // 持久化读写
+  // =========================================================
+  const THEME_PREF_VERSION = 2;
+
+  function getUrlLangOverride() {
+    try {
+      if (typeof window === 'undefined' || !window.location || !window.location.search) return null;
+      const raw = new URLSearchParams(window.location.search).get('lang');
+      return ChessI18n.matchSupportedLang(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(
+        STORAGE_PREFS_KEY,
+        JSON.stringify({
+          lang: state.lang,
+          langUserChosen: state.langUserChosen,
+          theme: state.theme,
+          themeVersion: THEME_PREF_VERSION,
+          soundEnabled: state.soundEnabled,
+          showZhLabels: state.showZhLabels,
+          coachEnabled: state.coachEnabled,
+          coachVoiceEnabled: state.coachVoiceEnabled,
+          coachPersona: state.coachPersona,
+          autoFlip: state.autoFlip,
+          playerNames: state.playerNames,
+          lanName: state.lan.myName,
+          lanColorPref: state.lan.hostColorPref,
+        })
+      );
+    } catch (_) {}
+  }
+
+  function loadPrefs() {
+    state.lang = ChessI18n.detectBrowserLang();
+    state.langUserChosen = false;
+    try {
+      const raw = localStorage.getItem(STORAGE_PREFS_KEY);
+      if (raw) {
+        const data = JSON.parse(raw);
+        if (
+          data.lang &&
+          (data.langUserChosen === true ||
+            (typeof data.langUserChosen === 'undefined' && data.lang !== 'zh'))
+        ) {
+          state.lang = ChessI18n.normalizeLang(data.lang);
+          state.langUserChosen = true;
+        }
+        if (
+          data.themeVersion >= THEME_PREF_VERSION &&
+          data.theme &&
+          ['wood', 'forest', 'ocean'].includes(data.theme)
+        ) {
+          state.theme = data.theme;
+        }
+        if (typeof data.soundEnabled === 'boolean') state.soundEnabled = data.soundEnabled;
+        if (typeof data.showZhLabels === 'boolean') state.showZhLabels = data.showZhLabels;
+        if (typeof data.coachEnabled === 'boolean') state.coachEnabled = data.coachEnabled;
+        if (typeof data.coachVoiceEnabled === 'boolean') state.coachVoiceEnabled = data.coachVoiceEnabled;
+        if (data.coachPersona === 'ice' || data.coachPersona === 'snow') {
+          state.coachPersona = data.coachPersona;
+        }
+        if (typeof data.autoFlip === 'boolean') state.autoFlip = data.autoFlip;
+        if (data.playerNames && typeof data.playerNames.w === 'string' && typeof data.playerNames.b === 'string') {
+          state.playerNames = {
+            w: ChessI18n.isDefaultSideName(data.playerNames.w) ? '' : data.playerNames.w.trim(),
+            b: ChessI18n.isDefaultSideName(data.playerNames.b) ? '' : data.playerNames.b.trim(),
+          };
+        }
+        if (typeof data.lanName === 'string') state.lan.myName = data.lanName.trim().slice(0, 14);
+        if (data.lanColorPref === 'w' || data.lanColorPref === 'b') state.lan.hostColorPref = data.lanColorPref;
+      }
+    } catch (_) {}
+
+    const urlLang = getUrlLangOverride();
+    if (urlLang) {
+      state.lang = urlLang;
+    }
+  }
+
+  function saveGameState() {
+    if (state.mode === 'lan') return; // 联机对局不覆盖本地存档
+    try {
+      const moves = state.engine.history.map((m) => ({
+        fr: m.from.row,
+        fc: m.from.col,
+        tr: m.to.row,
+        tc: m.to.col,
+        p: m.promotion || null,
+      }));
+      localStorage.setItem(
+        STORAGE_GAME_KEY,
+        JSON.stringify({
+          mode: state.mode,
+          aiLevel: state.aiLevel,
+          humanColor: state.humanColor,
+          flipped: state.flipped,
+          timeMinutes: state.timeMinutes,
+          remainingMs: state.remainingMs,
+          moves,
+          manualResult: state.engine.manualResult,
+        })
+      );
+    } catch (_) {}
+  }
+
+  function loadGameState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_GAME_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (data.mode === 'pvp' || data.mode === 'ai' || data.mode === 'teach') state.mode = data.mode;
+      if (['easy', 'medium', 'hard'].includes(data.aiLevel)) state.aiLevel = data.aiLevel;
+      if (data.humanColor === 'w' || data.humanColor === 'b') state.humanColor = data.humanColor;
+      if (typeof data.flipped === 'boolean') state.flipped = data.flipped;
+      if ([0, 10, 15, 30].includes(data.timeMinutes)) state.timeMinutes = data.timeMinutes;
+
+      state.engine = new ChessEngine();
+      if (Array.isArray(data.moves)) {
+        for (const m of data.moves) {
+          const ok = state.engine.makeMove(m.fr, m.fc, m.tr, m.tc, m.p);
+          if (!ok) break;
+        }
+      }
+      if (data.manualResult) {
+        state.engine.manualResult = data.manualResult;
+      }
+
+      if (state.timeMinutes > 0 && data.remainingMs) {
+        state.remainingMs = {
+          w: Math.max(0, Number(data.remainingMs.w) || state.timeMinutes * 60000),
+          b: Math.max(0, Number(data.remainingMs.b) || state.timeMinutes * 60000),
+        };
+      } else {
+        resetClocks(state.timeMinutes);
+      }
+
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // =========================================================
+  // 辅助工具
+  // =========================================================
+  function getDisplayName(color) {
+    const side = ChessI18n.sideName(color);
+    if (state.mode === 'lan') {
+      if (color === state.lan.myColor) return state.lan.myName || side;
+      if (state.lan.peerName) return state.lan.peerName;
+      return state.lan.phase === 'connected' ? side : t('waitingOpponent');
+    }
+    if (state.mode === 'teach' && color !== state.humanColor) {
+      return t('teachBotName');
+    }
+    if (state.mode === 'ai' && color !== state.humanColor) {
+      return t('aiDisplayName', { level: t(LEVEL_KEYS[state.aiLevel]) });
+    }
+    return state.playerNames[color] || side;
+  }
+
+  function isHumanTurn() {
+    const status = state.engine.getGameStatus();
+    if (status.isOver) return false;
+    if (state.pendingPromotion) return false;
+    if (state.mode === 'pvp') return true;
+    if (state.mode === 'lan') {
+      return (
+        lanIsReady() &&
+        state.engine.turn === state.lan.myColor &&
+        !state.lan.pendingOut &&
+        !state.lan.pendingIn
+      );
+    }
+    return state.engine.turn === state.humanColor && !state.aiThinking;
+  }
+
+  function formatClock(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function resetClocks(minutes) {
+    stopClockLoop();
+    state.timeMinutes = minutes;
+    const ms = minutes * 60 * 1000;
+    state.remainingMs = { w: ms, b: ms };
+  }
+
+  function stopClockLoop() {
+    if (state.clockInterval) {
+      clearInterval(state.clockInterval);
+      state.clockInterval = null;
+    }
+  }
+
+  function ensureClockRunning() {
+    if (state.timeMinutes <= 0) {
+      stopClockLoop();
+      return;
+    }
+    if (state.mode === 'lan' && !lanIsReady()) {
+      stopClockLoop();
+      return;
+    }
+    const status = state.engine.getGameStatus();
+    if (status.isOver || state.engine.history.length === 0) {
+      stopClockLoop();
+      return;
+    }
+    if (state.clockInterval) return;
+
+    state.lastClockTick = Date.now();
+    state.clockInterval = setInterval(() => {
+      if (state.pendingPromotion) {
+        state.lastClockTick = Date.now();
+        return;
+      }
+      const now = Date.now();
+      const dt = now - state.lastClockTick;
+      state.lastClockTick = now;
+
+      const active = state.engine.turn;
+      state.remainingMs[active] = Math.max(0, state.remainingMs[active] - dt);
+      updateClockDisplays();
+
+      if (state.remainingMs[active] <= 0) {
+        // 联机时对方的超时以对方设备为准，本地稍等片刻再判定，避免网络延迟误判
+        if (state.mode === 'lan' && active !== state.lan.myColor) {
+          state.lan.overdueMs += dt;
+          if (state.lan.overdueMs < 2500) return;
+        }
+        stopClockLoop();
+        cancelAI();
+        state.engine.declareTimeout(active);
+        state.gameOverShown = true;
+        if (state.mode === 'lan') lanSend({ t: 'timeout', color: active });
+        ChessSound.playWin();
+        saveGameState();
+        renderAll();
+        showGameOverModal();
+      }
+    }, 200);
+  }
+
+  function updateClockDisplays() {
+    const topColor = state.flipped ? 'w' : 'b';
+    const bottomColor = state.flipped ? 'b' : 'w';
+
+    if (state.timeMinutes <= 0) {
+      dom.clockTop.classList.add('hidden');
+      dom.clockBottom.classList.add('hidden');
+      return;
+    }
+    dom.clockTop.classList.remove('hidden');
+    dom.clockBottom.classList.remove('hidden');
+
+    dom.clockTop.textContent = formatClock(state.remainingMs[topColor]);
+    dom.clockBottom.textContent = formatClock(state.remainingMs[bottomColor]);
+
+    dom.clockTop.classList.toggle('low-time', state.remainingMs[topColor] <= 30000);
+    dom.clockBottom.classList.toggle('low-time', state.remainingMs[bottomColor] <= 30000);
+  }
+
+  function cancelAI() {
+    state.aiRequestToken++;
+    state.aiThinking = false;
+  }
+
+  // =========================================================
+  // 渲染棋盘与界面
+  // =========================================================
+  function createPieceElement(piece) {
+    const wrap = document.createElement('div');
+    wrap.className = 'piece-wrap';
+    wrap.innerHTML = ChessPieces.buildPieceSVG(piece.color, piece.type);
+
+    const tag = document.createElement('span');
+    tag.className = `piece-zh-tag tag-${piece.color}`;
+    tag.textContent = ChessI18n.getPieceInfo(piece.type).short;
+    wrap.appendChild(tag);
+    return wrap;
+  }
+
+  function renderBoard() {
+    const engine = state.engine;
+    const lastMove = engine.history.length > 0 ? engine.history[engine.history.length - 1] : null;
+    const inCheck = engine.isInCheck(engine.turn);
+    const kingInCheckPos = inCheck ? engine.findKing(engine.turn) : null;
+    const canInteract = isHumanTurn();
+
+    // Index legal target squares for quick lookup
+    const targetMap = new Map();
+    for (let i = 0; i < state.legalTargets.length; i++) {
+      const m = state.legalTargets[i];
+      const key = `${m.to.row},${m.to.col}`;
+      if (!targetMap.has(key)) targetMap.set(key, m);
+    }
+
+    const frag = document.createDocumentFragment();
+    const rowOrder = state.flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+    const colOrder = state.flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+
+    for (let vr = 0; vr < 8; vr++) {
+      const r = rowOrder[vr];
+      for (let vc = 0; vc < 8; vc++) {
+        const c = colOrder[vc];
+        const sq = document.createElement('div');
+        const isLight = (r + c) % 2 === 0;
+        sq.className = `square ${isLight ? 'light' : 'dark'}`;
+        sq.dataset.row = String(r);
+        sq.dataset.col = String(c);
+        sq.setAttribute('role', 'gridcell');
+
+        // Edge coordinates (left edge = rank, bottom edge = file)
+        if (vc === 0) {
+          const rankEl = document.createElement('span');
+          rankEl.className = 'coord-rank';
+          rankEl.textContent = String(8 - r);
+          sq.appendChild(rankEl);
+        }
+        if (vr === 7) {
+          const fileEl = document.createElement('span');
+          fileEl.className = 'coord-file';
+          fileEl.textContent = ChessEngine.FILES[c];
+          sq.appendChild(fileEl);
+        }
+
+        // Highlights
+        if (
+          lastMove &&
+          ((lastMove.from.row === r && lastMove.from.col === c) ||
+            (lastMove.to.row === r && lastMove.to.col === c))
+        ) {
+          sq.classList.add('last-move');
+        }
+
+        if (state.selected && state.selected.row === r && state.selected.col === c) {
+          sq.classList.add('selected');
+        }
+
+        if (state.hintMove) {
+          if (state.hintMove.from.row === r && state.hintMove.from.col === c) {
+            sq.classList.add('hint-from');
+          } else if (state.hintMove.to.row === r && state.hintMove.to.col === c) {
+            sq.classList.add('hint-to');
+          }
+        }
+
+        if (kingInCheckPos && kingInCheckPos.row === r && kingInCheckPos.col === c) {
+          sq.classList.add('in-check');
+        }
+
+        // Piece
+        const piece = engine.getPiece(r, c);
+        if (piece) {
+          sq.appendChild(createPieceElement(piece));
+          if (canInteract && piece.color === engine.turn) {
+            sq.classList.add('movable');
+          }
+          // 虚拟助教：在我方最新落子的棋子右上角展示大号搞笑图标徽章
+          if (
+            state.coachEnabled &&
+            state.coachEval &&
+            state.coachEval.showBoardBadge !== false &&
+            state.coachEval.to &&
+            state.coachEval.to.row === r &&
+            state.coachEval.to.col === c &&
+            piece.color === state.coachEval.color
+          ) {
+            const formatted = ChessI18n.formatCoachEval(
+              state.coachEval,
+              getDisplayName(state.coachEval.color)
+            );
+            if (formatted) {
+              const coachBadge = document.createElement('span');
+              coachBadge.className = `piece-coach-badge tier-${formatted.tier}`;
+              coachBadge.textContent = formatted.icon;
+              coachBadge.title = `${formatted.badge} · ${formatted.comment}`;
+              coachBadge.setAttribute('aria-label', formatted.badge);
+              sq.appendChild(coachBadge);
+            }
+          }
+        }
+
+        // Legal target indicators (+ 教学模式好走法绿格 / 危险红格 ⚠️)
+        const targetMove = targetMap.get(`${r},${c}`);
+        if (targetMove) {
+          sq.classList.add('legal-target');
+          const safetyInfo =
+            state.mode === 'teach' && state.teachSafetyMap
+              ? state.teachSafetyMap.get(`${r},${c}`)
+              : null;
+          if (safetyInfo && safetyInfo.level === 'danger') {
+            sq.classList.add('teach-danger');
+            sq.title = t('teachSquareDangerTitle');
+          } else if (safetyInfo && safetyInfo.level === 'good') {
+            sq.classList.add('teach-good');
+            sq.title = t('teachSquareGoodTitle');
+          }
+
+          if (targetMove.isCastle) {
+            const badge = document.createElement('div');
+            badge.className = 'castle-badge';
+            badge.textContent = t('castleBadge');
+            sq.appendChild(badge);
+          } else if (targetMove.captured) {
+            const ring = document.createElement('div');
+            ring.className = 'capture-ring';
+            sq.appendChild(ring);
+          } else {
+            const dot = document.createElement('div');
+            dot.className = 'move-dot';
+            sq.appendChild(dot);
+          }
+
+          if (safetyInfo && (safetyInfo.level === 'danger' || safetyInfo.level === 'good')) {
+            const mark = document.createElement('span');
+            mark.className = `teach-sq-mark mark-${safetyInfo.level}`;
+            mark.textContent = safetyInfo.level === 'danger' ? '⚠️' : '★';
+            mark.setAttribute('aria-hidden', 'true');
+            sq.appendChild(mark);
+          }
+        }
+
+        frag.appendChild(sq);
+      }
+    }
+
+    dom.boardGrid.innerHTML = '';
+    dom.boardGrid.appendChild(frag);
+  }
+
+  function calcInputWidthCss(text) {
+    let units = 0;
+    for (const ch of text) {
+      units += /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/.test(ch) ? 1.06 : 0.64;
+    }
+    const em = Math.min(16, Math.max(3.4, units + 0.95));
+    return `${em.toFixed(2)}em`;
+  }
+
+  function renderPlayerBars() {
+    const topColor = state.flipped ? 'w' : 'b';
+    const bottomColor = state.flipped ? 'b' : 'w';
+    const status = state.engine.getGameStatus();
+    const { capturedByWhite, capturedByBlack, whiteAdvantage, blackAdvantage } =
+      state.engine.getCapturedAndMaterial();
+
+    function fillSlot(slotColor, refs) {
+      const isTurn =
+        !status.isOver &&
+        state.engine.turn === slotColor &&
+        (state.mode !== 'lan' || lanIsReady());
+      const isAI = (state.mode === 'ai' || state.mode === 'teach') && slotColor !== state.humanColor;
+
+      refs.bar.classList.toggle('active-turn', isTurn);
+      refs.avatar.innerHTML = ChessPieces.buildPieceSVG(slotColor, 'k');
+      refs.sideBadge.textContent = ChessI18n.sideName(slotColor);
+
+      const displayName = getDisplayName(slotColor);
+      if (document.activeElement !== refs.name) {
+        refs.name.value = displayName;
+      }
+      refs.name.style.width = calcInputWidthCss(refs.name.value || displayName);
+      const isRemote = state.mode === 'lan' && slotColor !== state.lan.myColor;
+      refs.name.disabled = isAI || isRemote;
+      refs.name.dataset.color = slotColor;
+
+      if (isAI && state.aiThinking) refs.turnPill.textContent = t('turnAiThinking');
+      else if (isRemote) refs.turnPill.textContent = t('turnPeerThinking');
+      else refs.turnPill.textContent = state.mode === 'lan' ? t('turnYours') : t('turnNow');
+
+      const capturedList = slotColor === 'w' ? capturedByWhite : capturedByBlack;
+      const capturedPieceColor = slotColor === 'w' ? 'b' : 'w';
+      const advantage = slotColor === 'w' ? whiteAdvantage : blackAdvantage;
+
+      if (capturedList.length === 0) {
+        refs.captured.innerHTML = `<span class="captured-placeholder">${t('capturedNone')}</span>`;
+      } else {
+        let html = '';
+        for (let i = 0; i < capturedList.length; i++) {
+          html += `<span class="captured-mini" title="${ChessI18n.getPieceInfo(capturedList[i]).full}">${ChessPieces.buildPieceSVG(capturedPieceColor, capturedList[i])}</span>`;
+        }
+        if (advantage > 0) {
+          html += `<span class="material-adv">+${advantage}</span>`;
+        }
+        refs.captured.innerHTML = html;
+      }
+    }
+
+    fillSlot(topColor, {
+      bar: dom.barTop,
+      avatar: dom.avatarTop,
+      name: dom.nameTop,
+      sideBadge: dom.sideBadgeTop,
+      turnPill: dom.turnPillTop,
+      captured: dom.capturedTop,
+    });
+
+    fillSlot(bottomColor, {
+      bar: dom.barBottom,
+      avatar: dom.avatarBottom,
+      name: dom.nameBottom,
+      sideBadge: dom.sideBadgeBottom,
+      turnPill: dom.turnPillBottom,
+      captured: dom.capturedBottom,
+    });
+
+    updateClockDisplays();
+  }
+
+  function renderStatusCard() {
+    const status = state.engine.getGameStatus();
+    const turnColor = state.engine.turn;
+    const turnName = getDisplayName(turnColor);
+    const sideText = ChessI18n.sideName(turnColor);
+
+    const completedRounds = Math.ceil(state.engine.history.length / 2);
+    dom.roundCounter.textContent = status.isOver
+      ? t('roundTotal', { n: completedRounds })
+      : t('roundNum', { n: state.engine.fullMoveNumber });
+    dom.statusCard.classList.remove('is-check', 'is-over');
+
+    if (status.isOver) {
+      dom.statusCard.classList.add('is-over');
+      if (status.winner) {
+        dom.statusTitle.textContent = t('statusWinnerTitle', { name: getDisplayName(status.winner) });
+      } else {
+        dom.statusTitle.textContent = t('statusDrawTitle');
+      }
+      dom.statusTip.textContent = ChessI18n.formatGameReason(status);
+      return;
+    }
+
+    if (state.mode === 'lan' && !lanIsReady()) {
+      const ph = state.lan.phase;
+      if (ph === 'connected') {
+        dom.statusTitle.textContent = t('lanStatusSyncTitle');
+        dom.statusTip.textContent = t('lanStatusSyncTip');
+      } else if (ph === 'reconnecting') {
+        const roomLabel = state.lan.roomCode ? ` ${ChessLAN.formatRoomCode(state.lan.roomCode)}` : '';
+        dom.statusTitle.textContent = t('lanStatusWaitTitle', { code: roomLabel });
+        dom.statusTip.textContent =
+          navigator.onLine === false
+            ? t('lanStatusOfflineTip')
+            : t('lanStatusGuardTip', { code: roomLabel });
+      } else if (ph === 'disconnected') {
+        dom.statusTitle.textContent = t('lanStatusDiscTitle');
+        dom.statusTip.textContent = t('lanStatusDiscTip');
+      } else if (ph === 'hosting' || ph === 'joining') {
+        const formatted = state.lan.roomCode ? ChessLAN.formatRoomCode(state.lan.roomCode) : '';
+        dom.statusTitle.textContent =
+          state.lan.method === 'room' && formatted
+            ? t('lanStatusHostingRoomTitle', { code: formatted })
+            : t('lanStatusConnectingTitle');
+        dom.statusTip.textContent =
+          state.lan.method === 'room'
+            ? ph === 'hosting'
+              ? t('lanStatusHostingRoomTip', { code: formatted })
+              : t('lanStatusJoiningRoomTip', { code: formatted })
+            : t('lanStatusManualTip');
+      } else {
+        dom.statusTitle.textContent = t('lanStatusIdleTitle');
+        dom.statusTip.textContent = t('lanStatusIdleTip');
+      }
+      return;
+    }
+
+    if (state.aiThinking) {
+      dom.statusTitle.textContent = t('statusAiThinking', { name: turnName });
+      dom.statusTip.textContent = t('statusAiThinkingTip');
+      return;
+    }
+
+    if (status.status === 'check') {
+      dom.statusCard.classList.add('is-check');
+      dom.statusTitle.textContent = t('statusCheckTitle', { name: turnName });
+      if (state.hintMove) {
+        dom.statusTip.textContent = ChessI18n.formatHint(state.hintMove.info);
+      } else {
+        dom.statusTip.textContent = t('statusCheckTip', { side: sideText });
+      }
+      return;
+    }
+
+    dom.statusTitle.textContent = t('statusTurn', { name: turnName });
+
+    if (state.mode === 'lan') {
+      if (state.lan.pendingOut) {
+        dom.statusTip.textContent = t('statusPendingSent', { ask: getLanReqText(state.lan.pendingOut).ask });
+        return;
+      }
+      if (turnColor !== state.lan.myColor) {
+        const last = state.engine.history[state.engine.history.length - 1];
+        dom.statusTip.textContent = last
+          ? t('statusYouMovedWaiting', { move: ChessI18n.formatMove(last) })
+          : t('statusWaitingPeerMove');
+        return;
+      }
+    }
+
+    if (state.hintMove) {
+      dom.statusTip.textContent = ChessI18n.formatHint(state.hintMove.info);
+    } else if (state.selected) {
+      const p = state.engine.getPiece(state.selected.row, state.selected.col);
+      if (p) {
+        const info = ChessI18n.getPieceInfo(p.type);
+        dom.statusTip.textContent = t('statusSelectedPiece', { piece: info.full, tip: info.tip });
+        return;
+      }
+    } else if (state.engine.history.length === 0) {
+      dom.statusTip.textContent = t('statusStartTip');
+    } else {
+      const last = state.engine.history[state.engine.history.length - 1];
+      const lastActor = getDisplayName(last.color);
+      dom.statusTip.textContent = t('statusLastMove', { name: lastActor, move: ChessI18n.formatMove(last) });
+    }
+  }
+
+  let lastHistorySignature = '';
+
+  function scrollHistoryToBottom() {
+    const box = dom.moveHistory;
+    if (!box) return;
+    requestAnimationFrame(() => {
+      if (typeof box.scrollTo === 'function') {
+        box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+      } else {
+        box.scrollTop = box.scrollHeight;
+      }
+    });
+  }
+
+  function renderHistory() {
+    const history = state.engine.history;
+    const last = history.length > 0 ? history[history.length - 1] : null;
+    const sig = `${state.lang}|${history.length}|${
+      last ? `${last.from.row},${last.from.col}-${last.to.row},${last.to.col}-${last.promotion || ''}` : 'empty'
+    }`;
+    const changed = sig !== lastHistorySignature;
+    const prevCount = lastHistorySignature ? parseInt(lastHistorySignature.split('|')[1], 10) : 0;
+
+    dom.moveCountBadge.textContent = t('moveCount', { n: history.length });
+
+    if (!changed) return;
+    lastHistorySignature = sig;
+
+    if (history.length === 0) {
+      dom.moveHistory.innerHTML = `<div class="history-empty">${t('historyEmpty')}</div>`;
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < history.length; i += 2) {
+      const wMove = history[i];
+      const bMove = history[i + 1] || null;
+      const wText = ChessI18n.formatMove(wMove);
+      const bText = bMove ? ChessI18n.formatMove(bMove) : '';
+      const row = document.createElement('div');
+      row.className = 'history-row';
+
+      const num = document.createElement('span');
+      num.className = 'history-num';
+      num.textContent = `${wMove.moveNumber}.`;
+
+      const wCell = document.createElement('span');
+      wCell.className = 'history-cell' + (i === history.length - 1 ? ' latest' : '');
+      wCell.textContent = wText;
+      wCell.title = `${ChessI18n.sideName('w')}: ${wText}`;
+
+      const bCell = document.createElement('span');
+      bCell.className = 'history-cell' + (bMove && i + 1 === history.length - 1 ? ' latest' : '');
+      bCell.textContent = bText;
+      if (bMove) bCell.title = `${ChessI18n.sideName('b')}: ${bText}`;
+
+      row.appendChild(num);
+      row.appendChild(wCell);
+      row.appendChild(bCell);
+      frag.appendChild(row);
+    }
+
+    dom.moveHistory.innerHTML = '';
+    dom.moveHistory.appendChild(frag);
+    // 只要步数有变化（新落子 / 悔棋 / 同步），自动平滑滚动到最新步
+    if (history.length !== prevCount || history.length > 0) {
+      scrollHistoryToBottom();
+    }
+  }
+
+  let coach3D = null;
+  let coachSpeechTimer = null;
+
+  function stopCoachSpeech() {
+    if (coachSpeechTimer) {
+      clearTimeout(coachSpeechTimer);
+      coachSpeechTimer = null;
+    }
+    if (coach3D) coach3D.stopVoice();
+  }
+
+  function speakCoachLine(text, tier, opts) {
+    const options = opts || {};
+    const withSfx = Boolean(options.withSfx);
+    const interrupt = Boolean(options.interrupt);
+    if (!state.coachEnabled || !text) return;
+
+    const isBusy = Boolean(coach3D && coach3D.voice && coach3D.voice.busy);
+    if (interrupt) {
+      stopCoachSpeech();
+    }
+
+    if (
+      withSfx &&
+      (interrupt || !isBusy) &&
+      state.soundEnabled &&
+      typeof ChessSound !== 'undefined' &&
+      ChessSound.playCoachSFX
+    ) {
+      ChessSound.playCoachSFX(tier || 'good');
+    }
+
+    if (!state.coachVoiceEnabled || !coach3D) return;
+    coach3D.speak(text, { lang: state.lang, tier: tier || 'good', interrupt });
+  }
+
+  function getCoachSpokenPayload() {
+    if (!state.coachEnabled) return null;
+    if (!state.coachEval) {
+      return { text: t('coachIdle'), tier: 'idle' };
+    }
+    const ev = state.coachEval;
+    const formatted = ChessI18n.formatCoachEval(ev, getDisplayName(ev.color));
+    if (!formatted) return null;
+    return { text: formatted.comment, tier: formatted.tier };
+  }
+
+  function handleCoachPoke() {
+    if (!state.coachEnabled) return;
+    const seed =
+      typeof ChessCoach !== 'undefined' && ChessCoach.pickFreshSeed
+        ? ChessCoach.pickFreshSeed('poke', 6)
+        : state.coachPokeCount;
+    state.coachPokeCount++;
+    const line = ChessI18n.getCoachPokeLine(seed);
+    dom.coachComment.textContent = line;
+    speakCoachLine(line, 'poke', { withSfx: true, interrupt: true });
+  }
+
+  function renderCoachVoiceButton() {
+    if (!dom.btnCoachVoice) return;
+    const active = state.coachVoiceEnabled;
+    dom.btnCoachVoice.classList.toggle('is-muted', !active);
+    dom.btnCoachVoice.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (dom.coachVoiceIcon) dom.coachVoiceIcon.textContent = active ? '🔊' : '🔇';
+    if (dom.coachVoiceLabel) {
+      dom.coachVoiceLabel.textContent = active ? t('coachVoiceOn') : t('coachVoiceOff');
+    }
+  }
+
+  function renderCoachCard(animateAvatar, speakNow) {
+    if (!dom.coachCard) return;
+    dom.coachCard.classList.remove(
+      'coach-off',
+      'tier-brilliant',
+      'tier-excellent',
+      'tier-good',
+      'tier-inaccuracy',
+      'tier-blunder'
+    );
+    dom.coachMoodPill.classList.remove(
+      'tier-brilliant',
+      'tier-excellent',
+      'tier-good',
+      'tier-inaccuracy',
+      'tier-blunder'
+    );
+
+    if (dom.toggleCoach) dom.toggleCoach.checked = state.coachEnabled;
+    dom.coachCard.classList.toggle('persona-snow', state.coachPersona === 'snow');
+    if (dom.coachPersonaSwitcher) {
+      dom.coachPersonaSwitcher.querySelectorAll('.persona-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.persona === state.coachPersona);
+      });
+    }
+    renderCoachVoiceButton();
+    if (coach3D) coach3D.setVoiceEnabled(state.coachEnabled && state.coachVoiceEnabled);
+
+    if (!state.coachEnabled) {
+      dom.coachCard.classList.add('coach-off');
+      dom.coachMoodPill.classList.add('hidden');
+      dom.coachComment.textContent = t('coachOffHint');
+      stopCoachSpeech();
+      if (coach3D) coach3D.setMood('sleeping', false);
+      return;
+    }
+
+    const ev = state.coachEval;
+    if (!ev) {
+      dom.coachMoodPill.classList.add('hidden');
+      dom.coachComment.textContent = t('coachIdle');
+      if (coach3D) coach3D.setMood('idle', false);
+      return;
+    }
+
+    const formatted = ChessI18n.formatCoachEval(ev, getDisplayName(ev.color));
+    if (!formatted) return;
+
+    dom.coachCard.classList.add(`tier-${formatted.tier}`);
+    if (coach3D) {
+      if (ev.to) coach3D.lookAtSquare(ev.to.row, ev.to.col, state.flipped);
+      coach3D.setMood(formatted.tier, Boolean(animateAvatar));
+    }
+
+    dom.coachMoodPill.textContent = formatted.badge;
+    dom.coachMoodPill.classList.add(`tier-${formatted.tier}`);
+    dom.coachMoodPill.classList.remove('hidden');
+    dom.coachComment.textContent = formatted.comment;
+
+    if (speakNow) {
+      speakCoachLine(formatted.comment, formatted.tier, { withSfx: true, interrupt: false });
+    }
+  }
+
+  function clearCoachEval() {
+    state.coachToken++;
+    state.coachEval = null;
+    stopCoachSpeech();
+  }
+
+  function getCoachPerspectiveColor() {
+    if (state.mode === 'ai' || state.mode === 'teach') return state.humanColor;
+    if (state.mode === 'lan') return state.lan.myColor;
+    return null;
+  }
+
+  function scheduleCoachEvaluation(moveRecord) {
+    if (!state.coachEnabled || !moveRecord || typeof ChessCoach === 'undefined') return;
+    if (coach3D && moveRecord.to) {
+      coach3D.lookAtSquare(moveRecord.to.row, moveRecord.to.col, state.flipped);
+    }
+
+    const perspectiveColor = getCoachPerspectiveColor();
+    const resetToken = state.coachToken;
+    const evalSnapshot = state.engine.clone();
+
+    setTimeout(() => {
+      if (resetToken !== state.coachToken || !state.coachEnabled) return;
+      const ev = ChessCoach.evaluateMove(evalSnapshot, moveRecord, { perspectiveColor });
+      if (resetToken !== state.coachToken || !state.coachEnabled || !ev) return;
+      state.coachEval = ev;
+      renderBoard();
+      renderCoachCard(true, true);
+    }, 55);
+  }
+
+  function renderTeachStatus() {
+    if (!dom.teachStatusLine) return;
+    if (state.mode !== 'teach') return;
+    if (!state.selected || !state.teachSafetyMap || state.teachSafetyMap.size === 0) {
+      dom.teachStatusLine.textContent = t('teachTipIdle');
+      return;
+    }
+    const piece = state.engine.getPiece(state.selected.row, state.selected.col);
+    const pieceName = piece ? ChessI18n.getPieceInfo(piece.type).full : '';
+    let good = 0;
+    let danger = 0;
+    for (const info of state.teachSafetyMap.values()) {
+      if (info.level === 'good') good++;
+      else if (info.level === 'danger') danger++;
+    }
+    if (danger > 0 && good === 0 && state.teachSafetyMap.size === danger) {
+      dom.teachStatusLine.textContent = t('teachSelectedAllDanger', { piece: pieceName, danger });
+    } else if (danger > 0) {
+      dom.teachStatusLine.textContent = t('teachSelectedSummary', { piece: pieceName, good, danger });
+    } else if (good > 0) {
+      dom.teachStatusLine.textContent = t('teachSelectedAllSafe', { piece: pieceName, good });
+    } else {
+      dom.teachStatusLine.textContent = t('teachSelectedNeutral', { piece: pieceName });
+    }
+  }
+
+  function renderControls() {
+    const status = state.engine.getGameStatus();
+    const isBot = state.mode === 'ai' || state.mode === 'teach';
+    const canUndo =
+      state.engine.history.length > 0 &&
+      !state.pendingPromotion &&
+      !(isBot && state.engine.history.length === 1 && state.humanColor === 'b' && !status.isOver);
+
+    dom.btnUndo.disabled = !canUndo;
+    dom.btnUndo.title = '';
+    dom.btnHint.disabled = status.isOver || state.aiThinking || !isHumanTurn();
+    dom.btnDraw.disabled = status.isOver || state.engine.history.length === 0;
+    dom.btnResign.disabled = status.isOver;
+    dom.btnRestart.disabled = false;
+
+    const isLan = state.mode === 'lan';
+    dom.lanOptions.classList.toggle('hidden', !isLan);
+    dom.timerSwitcher.classList.toggle(
+      'disabled',
+      isLan && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected'
+    );
+    if (isLan) {
+      const ready = lanIsReady();
+      const busy = Boolean(state.lan.pendingOut || state.lan.pendingIn);
+      const undoLocked = isLanUndoLockedHere();
+      dom.btnUndo.disabled = !ready || busy || state.engine.history.length === 0 || undoLocked;
+      dom.btnUndo.title = undoLocked ? t('undoLimitTitle') : '';
+      dom.btnDraw.disabled = !ready || busy || status.isOver || state.engine.history.length === 0;
+      dom.btnResign.disabled = !ready || status.isOver;
+      dom.btnRestart.disabled = busy || (state.lan.phase === 'connected' && !ready);
+    }
+
+    // Mode & settings visual sync
+    dom.aiOptions.classList.toggle('hidden', state.mode !== 'ai');
+    if (dom.teachOptions) dom.teachOptions.classList.toggle('hidden', state.mode !== 'teach');
+    dom.autoFlipWrap.classList.toggle('hidden', state.mode !== 'pvp');
+    renderTeachStatus();
+
+    dom.modeSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === state.mode);
+    });
+    dom.difficultySwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.level === state.aiLevel);
+    });
+    dom.humanColorSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.color === state.humanColor);
+    });
+    dom.timerSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
+      const mins = Number(btn.dataset.minutes);
+      btn.classList.toggle('active', mins === state.timeMinutes);
+      if (mins > 0) {
+        btn.textContent = t('timerMin', { n: mins });
+      }
+    });
+
+    if (dom.langSwitcher) dom.langSwitcher.value = state.lang;
+    dom.toggleZhLabels.checked = state.showZhLabels;
+    dom.toggleAutoFlip.checked = state.autoFlip;
+    document.body.classList.toggle('hide-zh-labels', !state.showZhLabels);
+    document.body.dataset.theme = state.theme;
+
+    document.querySelectorAll('.theme-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.themeChoice === state.theme);
+    });
+
+    dom.soundIcon.textContent = state.soundEnabled ? '🔊' : '🔇';
+    dom.soundLabel.textContent = state.soundEnabled ? t('soundOn') : t('soundOff');
+    ChessSound.setEnabled(state.soundEnabled);
+  }
+
+  function renderAll() {
+    renderBoard();
+    renderPlayerBars();
+    renderStatusCard();
+    renderCoachCard(false);
+    renderHistory();
+    renderControls();
+    renderLanPanel();
+  }
+
+  // =========================================================
+  // 落子动画与执行逻辑
+  // =========================================================
+  function getSquareVisualCoords(row, col) {
+    const vr = state.flipped ? 7 - row : row;
+    const vc = state.flipped ? 7 - col : col;
+    return { vr, vc };
+  }
+
+  function animatePieceSlide(fromRow, fromCol, toRow, toCol, piece, onComplete) {
+    const gridRect = dom.boardGrid.getBoundingClientRect();
+    const sqSize = gridRect.width / 8;
+    if (!sqSize || sqSize < 10) {
+      onComplete();
+      return;
+    }
+
+    const fromVis = getSquareVisualCoords(fromRow, fromCol);
+    const toVis = getSquareVisualCoords(toRow, toCol);
+
+    // Hide source square piece during flight
+    const fromSq = dom.boardGrid.querySelector(`[data-row="${fromRow}"][data-col="${fromCol}"] .piece-wrap`);
+    if (fromSq) fromSq.style.opacity = '0';
+
+    const flyer = document.createElement('div');
+    flyer.className = 'flying-piece';
+    flyer.style.width = `${sqSize}px`;
+    flyer.style.height = `${sqSize}px`;
+    flyer.style.transform = `translate(${fromVis.vc * sqSize}px, ${fromVis.vr * sqSize}px)`;
+    flyer.appendChild(createPieceElement(piece));
+    dom.animLayer.appendChild(flyer);
+
+    // Force layout then fly to destination
+    flyer.getBoundingClientRect();
+    flyer.style.transform = `translate(${toVis.vc * sqSize}px, ${toVis.vr * sqSize}px)`;
+
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      flyer.remove();
+      onComplete();
+    };
+    flyer.addEventListener('transitionend', done, { once: true });
+    setTimeout(done, 240);
+  }
+
+  function attemptMove(fromRow, fromCol, toRow, toCol, skipAnimation) {
+    // Check if this move requires pawn promotion choice
+    if (state.engine.isPromotionMove(fromRow, fromCol, toRow, toCol)) {
+      const piece = state.engine.getPiece(fromRow, fromCol);
+      state.pendingPromotion = {
+        from: { row: fromRow, col: fromCol },
+        to: { row: toRow, col: toCol },
+        color: piece.color,
+        skipAnimation: !!skipAnimation,
+      };
+      openPromotionModal(piece.color);
+      return true;
+    }
+
+    return commitMove(fromRow, fromCol, toRow, toCol, null, skipAnimation);
+  }
+
+  function commitMove(fromRow, fromCol, toRow, toCol, promotion, skipAnimation, fromRemote) {
+    const movingPiece = state.engine.getPiece(fromRow, fromCol);
+    if (!movingPiece) return false;
+
+    const legalCheck = state.engine.getLegalMovesForSquare(fromRow, fromCol).some(
+      (m) => m.to.row === toRow && m.to.col === toCol
+    );
+    if (!legalCheck) return false;
+
+    const executeAfterAnim = () => {
+      const rec = state.engine.makeMove(fromRow, fromCol, toRow, toCol, promotion);
+      if (!rec) return;
+
+      if (state.mode === 'lan') {
+        state.lan.overdueMs = 0;
+        if (!fromRemote) {
+          lanSend({
+            t: 'move',
+            fr: fromRow,
+            fc: fromCol,
+            tr: toRow,
+            tc: toCol,
+            p: rec.promotion || null,
+            ply: state.engine.history.length - 1,
+            rem: state.remainingMs[rec.color],
+          });
+        }
+        saveLanSession();
+      }
+
+      state.selected = null;
+      state.legalTargets = [];
+      state.teachSafetyMap = null;
+      state.hintMove = null;
+      state.pendingPromotion = null;
+
+      // Play appropriate sound
+      const status = state.engine.getGameStatus();
+      if (status.isOver) {
+        if (status.winner) ChessSound.playWin();
+        else ChessSound.playDraw();
+      } else if (rec.givesCheck) {
+        ChessSound.playCheck();
+      } else if (rec.promotion) {
+        ChessSound.playPromote();
+      } else if (rec.isCastle) {
+        ChessSound.playCastle();
+      } else if (rec.captured) {
+        ChessSound.playCapture();
+      } else {
+        ChessSound.playMove();
+      }
+
+      // Auto-flip in 2-player face-to-face mode
+      if (state.mode === 'pvp' && state.autoFlip && !status.isOver) {
+        state.flipped = state.engine.turn === 'b';
+      }
+
+      ensureClockRunning();
+      saveGameState();
+      renderAll();
+      scheduleCoachEvaluation(rec);
+
+      if (status.isOver) {
+        stopClockLoop();
+        if (!state.gameOverShown) {
+          state.gameOverShown = true;
+          setTimeout(showGameOverModal, 260);
+        }
+      } else {
+        maybeTriggerAI();
+      }
+    };
+
+    if (skipAnimation) {
+      executeAfterAnim();
+    } else {
+      animatePieceSlide(fromRow, fromCol, toRow, toCol, movingPiece, executeAfterAnim);
+    }
+
+    return true;
+  }
+
+  function maybeTriggerAI() {
+    if (state.mode !== 'ai' && state.mode !== 'teach') return;
+    const status = state.engine.getGameStatus();
+    if (status.isOver) return;
+    if (state.engine.turn === state.humanColor) return;
+
+    const token = ++state.aiRequestToken;
+    state.aiThinking = true;
+    renderPlayerBars();
+    renderStatusCard();
+    renderControls();
+
+    const botLevel = state.mode === 'teach' ? 'easy' : state.aiLevel;
+    const thinkDelay = botLevel === 'easy' ? 420 : 450;
+    setTimeout(() => {
+      if (token !== state.aiRequestToken) return;
+      const best = ChessAI.findBestMove(state.engine, botLevel);
+      if (token !== state.aiRequestToken) return;
+
+      state.aiThinking = false;
+      if (!best) {
+        renderAll();
+        return;
+      }
+      commitMove(best.from.row, best.from.col, best.to.row, best.to.col, best.promotion, false);
+    }, thinkDelay);
+  }
+
+  // =========================================================
+  // 点击 & 拖拽交互处理（兼容鼠标与触屏）
+  // =========================================================
+  function selectSquare(row, col) {
+    state.selected = { row, col };
+    state.legalTargets = state.engine.getLegalMovesForSquare(row, col);
+    if (state.mode === 'teach' && typeof ChessCoach !== 'undefined' && ChessCoach.classifyTargetsForSquare) {
+      state.teachSafetyMap = ChessCoach.classifyTargetsForSquare(state.engine, state.legalTargets);
+    } else {
+      state.teachSafetyMap = null;
+    }
+    renderBoard();
+    renderStatusCard();
+    renderTeachStatus();
+  }
+
+  function clearSelection() {
+    if (!state.selected) return;
+    state.selected = null;
+    state.legalTargets = [];
+    state.teachSafetyMap = null;
+    renderBoard();
+    renderStatusCard();
+    renderTeachStatus();
+  }
+
+  // Friendly castling: if King is selected and user clicks their own castling rook
+  function findCastleMoveByRookClick(row, col) {
+    if (!state.selected) return null;
+    const selPiece = state.engine.getPiece(state.selected.row, state.selected.col);
+    const clickedPiece = state.engine.getPiece(row, col);
+    if (!selPiece || selPiece.type !== 'k') return null;
+    if (!clickedPiece || clickedPiece.type !== 'r' || clickedPiece.color !== selPiece.color) return null;
+
+    if (col === 7) {
+      return state.legalTargets.find((m) => m.isCastle === 'K') || null;
+    }
+    if (col === 0) {
+      return state.legalTargets.find((m) => m.isCastle === 'Q') || null;
+    }
+    return null;
+  }
+
+  function handleSquareClick(row, col) {
+    if (!isHumanTurn()) return;
+
+    // 1. Friendly castling via clicking own rook while king is selected
+    const rookCastle = findCastleMoveByRookClick(row, col);
+    if (rookCastle) {
+      attemptMove(rookCastle.from.row, rookCastle.from.col, rookCastle.to.row, rookCastle.to.col, false);
+      return;
+    }
+
+    // 2. If a square is already selected and clicked square is a legal target -> move!
+    if (state.selected) {
+      if (state.selected.row === row && state.selected.col === col) {
+        clearSelection();
+        return;
+      }
+      const isTarget = state.legalTargets.some((m) => m.to.row === row && m.to.col === col);
+      if (isTarget) {
+        attemptMove(state.selected.row, state.selected.col, row, col, false);
+        return;
+      }
+    }
+
+    // 3. Otherwise, if clicked square holds own piece -> select it
+    const piece = state.engine.getPiece(row, col);
+    if (piece && piece.color === state.engine.turn) {
+      selectSquare(row, col);
+    } else {
+      clearSelection();
+    }
+  }
+
+  function getSquareFromPoint(clientX, clientY) {
+    const el = document.elementFromPoint(clientX, clientY);
+    if (!el) return null;
+    const sq = el.closest('.square');
+    if (!sq || !dom.boardGrid.contains(sq)) return null;
+    return {
+      row: parseInt(sq.dataset.row, 10),
+      col: parseInt(sq.dataset.col, 10),
+      el: sq,
+    };
+  }
+
+  function onBoardPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (!isHumanTurn()) return;
+
+    const sqEl = e.target.closest('.square');
+    if (!sqEl) return;
+    const row = parseInt(sqEl.dataset.row, 10);
+    const col = parseInt(sqEl.dataset.col, 10);
+
+    // If clicking a legal target or castling rook for an already-selected piece, execute immediately on click
+    if (state.selected) {
+      const rookCastle = findCastleMoveByRookClick(row, col);
+      const isTarget = state.legalTargets.some((m) => m.to.row === row && m.to.col === col);
+      if (rookCastle || isTarget) {
+        handleSquareClick(row, col);
+        return;
+      }
+    }
+
+    const piece = state.engine.getPiece(row, col);
+    if (!piece || piece.color !== state.engine.turn) {
+      clearSelection();
+      return;
+    }
+
+    const wasAlreadySelected =
+      state.selected && state.selected.row === row && state.selected.col === col;
+
+    // Select immediately so legal hints appear under the finger/cursor
+    if (!wasAlreadySelected) {
+      selectSquare(row, col);
+    }
+
+    const sqRect = sqEl.getBoundingClientRect();
+    state.drag = {
+      fromRow: row,
+      fromCol: col,
+      piece,
+      startX: e.clientX,
+      startY: e.clientY,
+      sqSize: sqRect.width,
+      active: false,
+      wasAlreadySelected,
+      hoveredEl: null,
+    };
+  }
+
+  function onWindowPointerMove(e) {
+    const d = state.drag;
+    if (!d) return;
+
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+
+    if (!d.active && Math.hypot(dx, dy) > 6) {
+      d.active = true;
+      const srcWrap = dom.boardGrid.querySelector(
+        `[data-row="${d.fromRow}"][data-col="${d.fromCol}"] .piece-wrap`
+      );
+      if (srcWrap) srcWrap.classList.add('dragging-source');
+
+      dom.dragGhost.innerHTML = '';
+      dom.dragGhost.style.width = `${d.sqSize}px`;
+      dom.dragGhost.style.height = `${d.sqSize}px`;
+      dom.dragGhost.appendChild(createPieceElement(d.piece));
+      dom.dragGhost.classList.remove('hidden');
+    }
+
+    if (d.active) {
+      dom.dragGhost.style.left = `${e.clientX}px`;
+      dom.dragGhost.style.top = `${e.clientY}px`;
+
+      const hit = getSquareFromPoint(e.clientX, e.clientY);
+      if (d.hoveredEl && (!hit || hit.el !== d.hoveredEl)) {
+        d.hoveredEl.classList.remove('drag-over');
+        d.hoveredEl = null;
+      }
+      if (hit) {
+        const isLegal = state.legalTargets.some((m) => m.to.row === hit.row && m.to.col === hit.col);
+        if (isLegal) {
+          hit.el.classList.add('drag-over');
+          d.hoveredEl = hit.el;
+        }
+      }
+    }
+  }
+
+  function onWindowPointerUp(e) {
+    const d = state.drag;
+    if (!d) return;
+    state.drag = null;
+
+    if (d.hoveredEl) {
+      d.hoveredEl.classList.remove('drag-over');
+    }
+    dom.dragGhost.classList.add('hidden');
+    dom.dragGhost.innerHTML = '';
+
+    if (d.active) {
+      const srcWrap = dom.boardGrid.querySelector(
+        `[data-row="${d.fromRow}"][data-col="${d.fromCol}"] .piece-wrap`
+      );
+      if (srcWrap) srcWrap.classList.remove('dragging-source');
+
+      const hit = getSquareFromPoint(e.clientX, e.clientY);
+      if (hit) {
+        const isLegal = state.legalTargets.some((m) => m.to.row === hit.row && m.to.col === hit.col);
+        if (isLegal) {
+          attemptMove(d.fromRow, d.fromCol, hit.row, hit.col, true);
+          return;
+        }
+        // Check drop on castling rook
+        const rookCastle = findCastleMoveByRookClick(hit.row, hit.col);
+        if (rookCastle) {
+          attemptMove(rookCastle.from.row, rookCastle.from.col, rookCastle.to.row, rookCastle.to.col, true);
+          return;
+        }
+      }
+      // Dropped illegally: keep selected if dropped on self, else keep selection visible
+      renderBoard();
+    } else if (d.wasAlreadySelected) {
+      // Plain click on already-selected piece toggles it off
+      clearSelection();
+    }
+  }
+
+  // =========================================================
+  // 弹窗交互：升变、对局结束、确认、走法课堂
+  // =========================================================
+  function openPromotionModal(color) {
+    const types = ['q', 'r', 'b', 'n'];
+    dom.promoChoices.innerHTML = '';
+    types.forEach((type) => {
+      const info = ChessI18n.getPieceInfo(type);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'promo-choice';
+      btn.innerHTML = `${ChessPieces.buildPieceSVG(color, type)}<span>${t('promoChoiceLabel', { full: info.full, short: info.short })}</span>`;
+      btn.addEventListener('click', () => {
+        const pending = state.pendingPromotion;
+        dom.promoModal.classList.add('hidden');
+        if (pending) {
+          commitMove(
+            pending.from.row,
+            pending.from.col,
+            pending.to.row,
+            pending.to.col,
+            type,
+            pending.skipAnimation
+          );
+        }
+      });
+      dom.promoChoices.appendChild(btn);
+    });
+    dom.promoModal.classList.remove('hidden');
+  }
+
+  function showGameOverModal() {
+    const status = state.engine.getGameStatus();
+    if (!status.isOver) return;
+
+    if (status.winner) {
+      dom.gameoverEmoji.textContent =
+        state.mode === 'lan' && status.winner !== state.lan.myColor ? '💪' : '🏆';
+      dom.gameoverTitle.textContent = t('gameoverWinHeadline', { name: getDisplayName(status.winner) });
+    } else {
+      dom.gameoverEmoji.textContent = '🤝';
+      dom.gameoverTitle.textContent = t('gameoverDrawHeadline');
+    }
+    const totalRounds = Math.ceil(state.engine.history.length / 2);
+    dom.gameoverReason.textContent = ChessI18n.formatGameReason(status);
+    dom.gameoverStats.innerHTML = `
+      <span>${t('gameoverStatMoves', { n: state.engine.history.length })}</span>
+      <span>${t('gameoverStatRounds', { n: totalRounds })}</span>
+    `;
+    const lanLive = lanIsReady();
+    dom.btnGameoverSwap.classList.toggle('hidden', !lanLive);
+    dom.btnGameoverAgain.textContent = lanLive ? t('btnInviteAgain') : t('btnPlayAgain');
+    dom.gameoverModal.classList.remove('hidden');
+  }
+
+  function openConfirmModal(title, message, onConfirm) {
+    dom.confirmTitle.textContent = title;
+    dom.confirmMessage.textContent = message;
+    confirmCallback = onConfirm;
+    dom.confirmModal.classList.remove('hidden');
+  }
+
+  function closeConfirmModal() {
+    dom.confirmModal.classList.add('hidden');
+    confirmCallback = null;
+  }
+
+  function populateGuideModal() {
+    const order = ['k', 'q', 'r', 'b', 'n', 'p'];
+    dom.guidePiecesGrid.innerHTML = order
+      .map((type) => {
+        const info = ChessI18n.getPieceInfo(type);
+        return `
+          <div class="guide-piece-card">
+            <div class="guide-piece-icon">${ChessPieces.buildPieceSVG('w', type)}</div>
+            <div class="guide-piece-body">
+              <strong>${t('promoChoiceLabel', { full: info.full, short: info.short })}<span class="guide-piece-val">${info.value}</span></strong>
+              <p>${info.tip}</p>
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  // =========================================================
+  // 控制按钮功能
+  // =========================================================
+  function startNewGame() {
+    cancelAI();
+    stopClockLoop();
+    state.engine.reset();
+    state.selected = null;
+    state.legalTargets = [];
+    state.hintMove = null;
+    state.pendingPromotion = null;
+    state.gameOverShown = false;
+    clearCoachEval();
+    resetClocks(state.timeMinutes);
+
+    if (state.mode === 'lan') {
+      state.flipped = state.lan.myColor === 'b';
+      state.lan.resumable = false;
+    } else if (state.mode === 'ai' || state.mode === 'teach') {
+      state.flipped = state.humanColor === 'b';
+    } else if (state.autoFlip) {
+      state.flipped = false;
+    }
+
+    dom.gameoverModal.classList.add('hidden');
+    dom.promoModal.classList.add('hidden');
+
+    saveGameState();
+    renderAll();
+    maybeTriggerAI();
+  }
+
+  function handleUndo() {
+    if (state.mode === 'lan') {
+      if (lanIsReady() && state.engine.history.length > 0) sendLanRequest('undo');
+      return;
+    }
+    if (state.engine.history.length === 0 || state.pendingPromotion) return;
+
+    cancelAI();
+    state.selected = null;
+    state.legalTargets = [];
+    state.teachSafetyMap = null;
+    state.hintMove = null;
+    state.gameOverShown = false;
+    clearCoachEval();
+    dom.gameoverModal.classList.add('hidden');
+
+    if (state.mode === 'ai' || state.mode === 'teach') {
+      // Undo back to human's turn
+      const currentTurn = state.engine.turn;
+      if (currentTurn === state.humanColor && state.engine.history.length >= 2) {
+        state.engine.undoMove();
+        state.engine.undoMove();
+      } else {
+        state.engine.undoMove();
+      }
+    } else {
+      state.engine.undoMove();
+      if (state.autoFlip) {
+        state.flipped = state.engine.turn === 'b';
+      }
+    }
+
+    ChessSound.playMove();
+    ensureClockRunning();
+    saveGameState();
+    renderAll();
+  }
+
+  function handleHint() {
+    if (!isHumanTurn()) return;
+    const best = ChessAI.findBestMove(state.engine, 'hint');
+    if (!best) return;
+    const info = ChessAI.analyzeHint(state.engine, best);
+    state.hintMove = {
+      from: best.from,
+      to: best.to,
+      info,
+    };
+    state.selected = null;
+    state.legalTargets = [];
+    renderBoard();
+    renderStatusCard();
+  }
+
+  // =========================================================
+  // 局域网联机（WebRTC 点对点，无需服务器）
+  // =========================================================
+  const LAN_REQ_KEYS = {
+    undo: { ask: 'reqUndoAsk', title: 'reqUndoTitle', msg: 'reqUndoMsg', ok: 'reqUndoOk', no: 'reqUndoNo' },
+    draw: { ask: 'reqDrawAsk', title: 'reqDrawTitle', msg: 'reqDrawMsg', ok: 'reqDrawOk', no: 'reqDrawNo' },
+    rematch: { ask: 'reqRematchAsk', title: 'reqRematchTitle', msg: 'reqRematchMsg', ok: 'reqRematchOk', no: 'reqRematchNo' },
+    rematch_swap: { ask: 'reqSwapAsk', title: 'reqSwapTitle', msg: 'reqSwapMsg', ok: 'reqSwapOk', no: 'reqSwapNo' },
+  };
+
+  function getLanReqText(kind) {
+    const k = LAN_REQ_KEYS[kind];
+    if (!k) return null;
+    return {
+      ask: t(k.ask),
+      title: t(k.title),
+      msg: (name) => t(k.msg, { name }),
+      ok: t(k.ok),
+      no: t(k.no),
+    };
+  }
+
+  function lanPeerColor() {
+    return state.lan.myColor === 'w' ? 'b' : 'w';
+  }
+
+  function lanIsReady() {
+    return state.mode === 'lan' && state.lan.phase === 'connected' && state.lan.ready;
+  }
+
+  function lanSend(obj) {
+    return state.lan.conn ? state.lan.conn.send(obj) : false;
+  }
+
+  function cleanName(raw, fallback) {
+    const s = String(raw || '').trim().slice(0, 10);
+    return s || fallback;
+  }
+
+  let toastTimer = null;
+  function showToast(text, kind) {
+    dom.toast.textContent = text;
+    dom.toast.className = 'toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => dom.toast.classList.remove('show'), 2800);
+  }
+
+  function serializeMoves() {
+    return state.engine.history.map((m) => ({
+      fr: m.from.row,
+      fc: m.from.col,
+      tr: m.to.row,
+      tc: m.to.col,
+      p: m.promotion || null,
+    }));
+  }
+
+  function saveLanSession() {
+    if (
+      state.mode !== 'lan' ||
+      state.lan.method !== 'room' ||
+      state.lan.roomCode.length !== 6 ||
+      !state.lan.everConnected
+    ) {
+      return;
+    }
+    try {
+      sessionStorage.setItem(
+        STORAGE_LAN_SESSION_KEY,
+        JSON.stringify({
+          savedAt: Date.now(),
+          roomCode: state.lan.roomCode,
+          isHost: state.lan.isHost,
+          myColor: state.lan.myColor,
+          myName: state.lan.myName,
+          peerName: state.lan.peerName,
+          timeMinutes: state.timeMinutes,
+          remainingMs: { w: state.remainingMs.w, b: state.remainingMs.b },
+          moves: serializeMoves(),
+          manualResult: state.engine.manualResult,
+          undoDeclinedCounts: state.lan.undoDeclinedCounts,
+          peerUndoDeclinedCounts: state.lan.peerUndoDeclinedCounts,
+        })
+      );
+    } catch (_) {}
+  }
+
+  function clearLanSession() {
+    try {
+      sessionStorage.removeItem(STORAGE_LAN_SESSION_KEY);
+    } catch (_) {}
+  }
+
+  function restoreLanSessionOnInit() {
+    try {
+      const raw = sessionStorage.getItem(STORAGE_LAN_SESSION_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!data || !data.savedAt || Date.now() - data.savedAt > LAN_SESSION_TTL_MS) {
+        clearLanSession();
+        return false;
+      }
+      const code = ChessLAN.normalizeRoomCode(data.roomCode);
+      if (code.length !== 6) {
+        clearLanSession();
+        return false;
+      }
+
+      state.mode = 'lan';
+      state.lan.method = 'room';
+      state.lan.roomCode = code;
+      state.lan.isHost = Boolean(data.isHost);
+      state.lan.myColor = data.myColor === 'b' ? 'b' : 'w';
+      state.lan.myName = cleanName(data.myName, '');
+      state.lan.peerName = cleanName(data.peerName, '');
+      state.lan.everConnected = true;
+
+      const mins = [0, 10, 15, 30].includes(Number(data.timeMinutes)) ? Number(data.timeMinutes) : 0;
+      resetClocks(mins);
+      if (mins > 0 && data.remainingMs) {
+        state.remainingMs = {
+          w: Math.max(0, Number(data.remainingMs.w) || 0),
+          b: Math.max(0, Number(data.remainingMs.b) || 0),
+        };
+      }
+
+      const eng = new ChessEngine();
+      if (Array.isArray(data.moves)) {
+        for (const m of data.moves) {
+          if (!eng.makeMove(m.fr, m.fc, m.tr, m.tc, m.p)) break;
+        }
+      }
+      if (data.manualResult) eng.manualResult = data.manualResult;
+      state.engine = eng;
+      state.lan.undoDeclinedCounts =
+        data.undoDeclinedCounts && typeof data.undoDeclinedCounts === 'object'
+          ? Object.assign(Object.create(null), data.undoDeclinedCounts)
+          : Object.create(null);
+      state.lan.peerUndoDeclinedCounts =
+        data.peerUndoDeclinedCounts && typeof data.peerUndoDeclinedCounts === 'object'
+          ? Object.assign(Object.create(null), data.peerUndoDeclinedCounts)
+          : Object.create(null);
+      state.flipped = state.lan.myColor === 'b';
+      state.gameOverShown = eng.getGameStatus().isOver;
+      return true;
+    } catch (_) {
+      clearLanSession();
+      return false;
+    }
+  }
+
+  function applyMoveSequence(moves, manualResult) {
+    const eng = new ChessEngine();
+    if (Array.isArray(moves)) {
+      for (const m of moves) {
+        if (!eng.makeMove(m.fr, m.fc, m.tr, m.tc, m.p)) break;
+      }
+    }
+    if (manualResult) eng.manualResult = manualResult;
+    state.engine = eng;
+    clearBoardInteraction();
+    clearCoachEval();
+    if (eng.history.length === 0) resetLanUndoLimits();
+    state.lan.overdueMs = 0;
+    state.gameOverShown = eng.getGameStatus().isOver;
+    if (!state.gameOverShown) dom.gameoverModal.classList.add('hidden');
+  }
+
+  function buildSyncPayload() {
+    return {
+      moves: serializeMoves(),
+      manualResult: state.engine.manualResult,
+      timeMinutes: state.timeMinutes,
+      remainingMs: { w: state.remainingMs.w, b: state.remainingMs.b },
+      hostColor: state.lan.myColor,
+    };
+  }
+
+  function clearBoardInteraction() {
+    state.selected = null;
+    state.legalTargets = [];
+    state.teachSafetyMap = null;
+    state.hintMove = null;
+    state.pendingPromotion = null;
+    dom.promoModal.classList.add('hidden');
+  }
+
+  // 加入者：采用房主发来的棋局（用于开局、断线续下与纳错同步）
+  function applyLanSync(msg) {
+    stopClockLoop();
+    state.lan.myColor = msg.hostColor === 'w' ? 'b' : 'w';
+    const mins = [0, 10, 15, 30].includes(Number(msg.timeMinutes)) ? Number(msg.timeMinutes) : 0;
+    resetClocks(mins);
+    if (mins > 0 && msg.remainingMs) {
+      state.remainingMs = {
+        w: Math.max(0, Number(msg.remainingMs.w) || 0),
+        b: Math.max(0, Number(msg.remainingMs.b) || 0),
+      };
+    }
+    const eng = new ChessEngine();
+    if (Array.isArray(msg.moves)) {
+      for (const m of msg.moves) {
+        if (!eng.makeMove(m.fr, m.fc, m.tr, m.tc, m.p)) break;
+      }
+    }
+    if (msg.manualResult) eng.manualResult = msg.manualResult;
+    state.engine = eng;
+    state.flipped = state.lan.myColor === 'b';
+    clearBoardInteraction();
+    clearCoachEval();
+    if (eng.history.length === 0) resetLanUndoLimits();
+    state.lan.overdueMs = 0;
+    state.gameOverShown = eng.getGameStatus().isOver;
+    if (!state.gameOverShown) dom.gameoverModal.classList.add('hidden');
+    state.lan.ready = true;
+  }
+
+  function resetLanGame(swap) {
+    stopClockLoop();
+    state.engine.reset();
+    if (swap) state.lan.myColor = lanPeerColor();
+    state.flipped = state.lan.myColor === 'b';
+    resetClocks(state.timeMinutes);
+    clearBoardInteraction();
+    clearCoachEval();
+    state.gameOverShown = false;
+    state.lan.overdueMs = 0;
+    state.lan.pendingIn = null;
+    state.lan.pendingOut = null;
+    resetLanUndoLimits();
+    dom.gameoverModal.classList.add('hidden');
+    closeRequestModal();
+    ChessSound.playCastle();
+    const sideLabel = state.lan.myColor === 'w' ? t('toastSideWhiteFirst') : t('toastSideBlackSecond');
+    showToast(t('toastNewGame', { side: sideLabel }), 'ok');
+    saveLanSession();
+    renderAll();
+  }
+
+  function undoToLength(len) {
+    while (state.engine.history.length > len && state.engine.history.length > 0) {
+      state.engine.undoMove();
+    }
+    clearBoardInteraction();
+    clearCoachEval();
+    state.gameOverShown = false;
+    state.lan.overdueMs = 0;
+    dom.gameoverModal.classList.add('hidden');
+    stopClockLoop();
+    saveLanSession();
+    ensureClockRunning();
+  }
+
+  function requestResync() {
+    if (state.lan.isHost) lanSend(Object.assign({ t: 'sync' }, buildSyncPayload()));
+    else lanSend({ t: 'sync_req' });
+  }
+
+  function applyRemoteMove(msg) {
+    if (!lanIsReady()) return;
+    const peer = lanPeerColor();
+    const engine = state.engine;
+    if (engine.getGameStatus().isOver || engine.turn !== peer || msg.ply !== engine.history.length) {
+      requestResync();
+      return;
+    }
+    const legal = engine
+      .getLegalMovesForSquare(msg.fr, msg.fc)
+      .some(
+        (m) =>
+          m.to.row === msg.tr &&
+          m.to.col === msg.tc &&
+          (!m.promotion || m.promotion === (msg.p || 'q'))
+      );
+    if (!legal) {
+      requestResync();
+      return;
+    }
+    if (state.timeMinutes > 0 && typeof msg.rem === 'number') {
+      state.remainingMs[peer] = Math.max(0, msg.rem);
+    }
+    commitMove(msg.fr, msg.fc, msg.tr, msg.tc, msg.p || null, false, true);
+  }
+
+  const MAX_LAN_UNDO_DECLINES = 2;
+
+  function getUndoPositionKey() {
+    return `${state.engine.history.length}|${state.engine.toFEN()}`;
+  }
+
+  function getMyUndoDeclinesHere() {
+    return Number(state.lan.undoDeclinedCounts[getUndoPositionKey()] || 0);
+  }
+
+  function isLanUndoLockedHere() {
+    return getMyUndoDeclinesHere() >= MAX_LAN_UNDO_DECLINES;
+  }
+
+  function resetLanUndoLimits() {
+    state.lan.undoDeclinedCounts = Object.create(null);
+    state.lan.peerUndoDeclinedCounts = Object.create(null);
+    state.lan.pendingOutPosKey = '';
+    state.lan.pendingInPosKey = '';
+  }
+
+  function sendLanRequest(kind) {
+    if (!lanIsReady() || state.lan.pendingOut || state.lan.pendingIn) return;
+    if (kind === 'undo' && isLanUndoLockedHere()) {
+      showToast(t('toastUndoLimitReached'), 'warn');
+      renderControls();
+      return;
+    }
+    state.lan.pendingOut = kind;
+    state.lan.pendingOutPosKey = kind === 'undo' ? getUndoPositionKey() : '';
+    lanSend({ t: 'req', kind });
+    state.selected = null;
+    state.legalTargets = [];
+    showToast(t('toastReqSent', { ask: getLanReqText(kind).ask }));
+    renderAll();
+  }
+
+  function cancelLanRequest() {
+    if (!state.lan.pendingOut) return;
+    lanSend({ t: 'cancel_req', kind: state.lan.pendingOut });
+    state.lan.pendingOut = null;
+    state.lan.pendingOutPosKey = '';
+    renderAll();
+  }
+
+  function openRequestModal(kind) {
+    const info = getLanReqText(kind);
+    dom.requestTitle.textContent = info.title;
+    dom.requestMessage.textContent = info.msg(getDisplayName(lanPeerColor()));
+    dom.btnRequestAccept.textContent = info.ok;
+    dom.btnRequestDecline.textContent = info.no;
+    dom.requestModal.classList.remove('hidden');
+  }
+
+  function closeRequestModal() {
+    dom.requestModal.classList.add('hidden');
+  }
+
+  function finishLanDraw() {
+    stopClockLoop();
+    state.engine.declareDraw(t('reasonDrawAgreed'));
+    state.gameOverShown = true;
+    ChessSound.playDraw();
+    saveLanSession();
+    renderAll();
+    showGameOverModal();
+  }
+
+  function respondLanRequest(accept) {
+    const kind = state.lan.pendingIn;
+    const posKey = state.lan.pendingInPosKey || getUndoPositionKey();
+    closeRequestModal();
+    if (!kind) return;
+    state.lan.pendingIn = null;
+    state.lan.pendingInPosKey = '';
+
+    if (!accept) {
+      let limitReached = false;
+      if (kind === 'undo') {
+        const nextCount = Number(state.lan.peerUndoDeclinedCounts[posKey] || 0) + 1;
+        state.lan.peerUndoDeclinedCounts[posKey] = nextCount;
+        limitReached = nextCount >= MAX_LAN_UNDO_DECLINES;
+        saveLanSession();
+      }
+      lanSend({ t: 'resp', kind, accept: false, limitReached });
+      renderAll();
+      return;
+    }
+
+    if (kind === 'undo') {
+      const requester = lanPeerColor();
+      const len = state.engine.history.length;
+      if (len === 0) {
+        lanSend({ t: 'resp', kind, accept: false });
+        renderAll();
+        return;
+      }
+      // 若我已应了一手，则一并退回，让请求方重新走
+      const plies = state.engine.turn === requester && len >= 2 ? 2 : 1;
+      const targetLen = len - plies;
+      lanSend({ t: 'resp', kind, accept: true, targetLen });
+      undoToLength(targetLen);
+      ChessSound.playMove();
+      showToast(t('toastUndoAgreed'));
+      renderAll();
+    } else if (kind === 'draw') {
+      lanSend({ t: 'resp', kind, accept: true });
+      finishLanDraw();
+    } else {
+      lanSend({ t: 'resp', kind, accept: true });
+      resetLanGame(kind === 'rematch_swap');
+    }
+  }
+
+  function handleLanResponse(msg) {
+    const info = getLanReqText(msg.kind);
+    if (!info || state.lan.pendingOut !== msg.kind) return;
+    const posKey = state.lan.pendingOutPosKey || getUndoPositionKey();
+    state.lan.pendingOut = null;
+    state.lan.pendingOutPosKey = '';
+    if (!msg.accept) {
+      if (msg.kind === 'undo') {
+        const prev = Number(state.lan.undoDeclinedCounts[posKey] || 0);
+        const nextCount = msg.limitReached ? Math.max(MAX_LAN_UNDO_DECLINES, prev + 1) : prev + 1;
+        state.lan.undoDeclinedCounts[posKey] = nextCount;
+        saveLanSession();
+        const remaining = MAX_LAN_UNDO_DECLINES - nextCount;
+        if (remaining <= 0) {
+          showToast(t('toastUndoLimitReached'), 'warn');
+        } else {
+          showToast(t('toastUndoDeclinedLeft', { n: remaining }), 'warn');
+        }
+      } else {
+        showToast(t('toastPeerDeclined', { ask: info.ask }), 'warn');
+      }
+      renderAll();
+      return;
+    }
+    if (msg.kind === 'undo') {
+      undoToLength(Math.max(0, Number(msg.targetLen) || 0));
+      ChessSound.playMove();
+      showToast(t('toastUndoAcceptedPeer'), 'ok');
+      renderAll();
+    } else if (msg.kind === 'draw') {
+      finishLanDraw();
+    } else {
+      resetLanGame(msg.kind === 'rematch_swap');
+    }
+  }
+
+  function handleLanMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    switch (msg.t) {
+      case 'hello':
+        state.lan.peerName = cleanName(msg.name, '') || state.lan.peerName;
+        if (state.lan.isHost) {
+          if (msg.isReconnect && Array.isArray(msg.moves)) {
+            const localMoves = serializeMoves();
+            const merged = ChessLAN.reconcileMoves(localMoves, msg.moves, true, ChessEngine);
+            if (merged.source === 'remote') {
+              applyMoveSequence(merged.moves, msg.manualResult || state.engine.manualResult);
+              if (state.timeMinutes > 0 && msg.remainingMs) {
+                const peer = lanPeerColor();
+                if (typeof msg.remainingMs[peer] === 'number') {
+                  state.remainingMs[peer] = Math.max(0, msg.remainingMs[peer]);
+                }
+              }
+              ChessSound.playMove();
+              showToast(t('toastSyncedRemoteMove'), 'ok');
+              lanSend(Object.assign({ t: 'sync' }, buildSyncPayload()));
+            } else if (merged.source === 'local' && localMoves.length !== msg.moves.length) {
+              lanSend(Object.assign({ t: 'sync' }, buildSyncPayload()));
+            }
+            ensureClockRunning();
+          }
+          saveLanSession();
+        } else if (Array.isArray(msg.moves)) {
+          if (msg.isReconnect) {
+            const localMoves = serializeMoves();
+            const merged = ChessLAN.reconcileMoves(localMoves, msg.moves, false, ChessEngine);
+            if (merged.source === 'local' && localMoves.length > msg.moves.length) {
+              // 我方在断线瞬间多走出了一步合法棋，保留本地步数等待房主采纳并回传 sync
+              state.lan.ready = true;
+              lanSend({
+                t: 'hello',
+                v: 1,
+                name: state.lan.myName,
+                isReconnect: true,
+                moves: localMoves,
+                manualResult: state.engine.manualResult,
+                remainingMs: { w: state.remainingMs.w, b: state.remainingMs.b },
+              });
+              showToast(t('toastReconnectedSyncing'), 'ok');
+            } else {
+              applyLanSync(msg);
+              showToast(t('toastReconnected'), 'ok');
+            }
+            if (state.lan.myName) lanSend({ t: 'name', name: state.lan.myName });
+            ensureClockRunning();
+            saveLanSession();
+          } else {
+            applyLanSync(msg);
+            ensureClockRunning();
+            if (state.lan.myName) lanSend({ t: 'name', name: state.lan.myName });
+            ChessSound.playCastle();
+            const side = state.lan.myColor === 'w' ? t('toastSideWhiteFirst') : t('toastSideBlackSecond');
+            const isRelay = state.lan.conn && state.lan.conn.transport === 'relay';
+            showToast(t(isRelay ? 'toastConnectedRelay' : 'toastConnected', { side }), 'ok');
+            saveLanSession();
+          }
+        }
+        renderAll();
+        break;
+      case 'sync':
+        if (!state.lan.isHost) {
+          applyLanSync(msg);
+          ensureClockRunning();
+          saveLanSession();
+          renderAll();
+        }
+        break;
+      case 'sync_req':
+        if (state.lan.isHost) lanSend(Object.assign({ t: 'sync' }, buildSyncPayload()));
+        break;
+      case 'name':
+        state.lan.peerName = cleanName(msg.name, '');
+        saveLanSession();
+        renderPlayerBars();
+        renderStatusCard();
+        renderLanPanel();
+        break;
+      case 'move':
+        applyRemoteMove(msg);
+        break;
+      case 'req':
+        if (!LAN_REQ_KEYS[msg.kind] || !lanIsReady()) return;
+        if (msg.kind === 'undo') {
+          const reqPosKey = getUndoPositionKey();
+          if (Number(state.lan.peerUndoDeclinedCounts[reqPosKey] || 0) >= MAX_LAN_UNDO_DECLINES) {
+            // 同一局面已拒绝过 2 次，自动礼貌回绝，不再弹窗打扰
+            lanSend({ t: 'resp', kind: 'undo', accept: false, limitReached: true });
+            return;
+          }
+          state.lan.pendingInPosKey = reqPosKey;
+        } else {
+          state.lan.pendingInPosKey = '';
+        }
+        if (state.lan.pendingOut === msg.kind && msg.kind !== 'undo') {
+          // 双方同时发出相同邀请：由房主直接成交
+          if (state.lan.isHost) {
+            state.lan.pendingOut = null;
+            state.lan.pendingOutPosKey = '';
+            state.lan.pendingIn = msg.kind;
+            respondLanRequest(true);
+          }
+          return;
+        }
+        state.lan.pendingIn = msg.kind;
+        clearBoardInteraction();
+        openRequestModal(msg.kind);
+        ChessSound.playCheck();
+        renderAll();
+        break;
+      case 'cancel_req':
+        if (state.lan.pendingIn === msg.kind) {
+          state.lan.pendingIn = null;
+          state.lan.pendingInPosKey = '';
+          closeRequestModal();
+          showToast(t('toastPeerWithdrew'));
+          renderAll();
+        }
+        break;
+      case 'resp':
+        handleLanResponse(msg);
+        break;
+      case 'resign':
+        if (state.engine.getGameStatus().isOver) return;
+        stopClockLoop();
+        state.engine.resign(lanPeerColor());
+        state.gameOverShown = true;
+        state.lan.pendingIn = null;
+        state.lan.pendingOut = null;
+        closeRequestModal();
+        ChessSound.playWin();
+        saveLanSession();
+        renderAll();
+        showGameOverModal();
+        break;
+      case 'timeout':
+        if (state.engine.getGameStatus().isOver) return;
+        if (msg.color !== 'w' && msg.color !== 'b') return;
+        stopClockLoop();
+        state.remainingMs[msg.color] = 0;
+        state.engine.declareTimeout(msg.color);
+        state.gameOverShown = true;
+        ChessSound.playWin();
+        saveLanSession();
+        renderAll();
+        showGameOverModal();
+        break;
+      case 'bye':
+        if (
+          msg.reason === 'reload' &&
+          state.lan.method === 'room' &&
+          state.lan.roomCode.length === 6 &&
+          state.lan.everConnected
+        ) {
+          startLanAutoReconnect(t('toastPeerReloaded'));
+        } else {
+          clearLanSession();
+          onLanClosed(t('toastPeerLeft'), { noAutoReconnect: true });
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  function lanCreateConnection(extraHandlers) {
+    if (state.lan.conn) state.lan.conn.close();
+    const handlers = Object.assign(
+      {
+        onOpen: () => {
+          if (state.lan.conn === conn) onLanOpen();
+        },
+        onMessage: (msg) => {
+          if (state.lan.conn === conn) handleLanMessage(msg);
+        },
+        onClose: (reason) => {
+          if (state.lan.conn !== conn) return;
+          const tip =
+            reason === 'heartbeat_timeout'
+              ? t('toastHeartbeatTimeout')
+              : reason === 'failed'
+                ? t('toastNetFailed')
+                : t('toastLinkBroken');
+          onLanClosed(tip);
+        },
+        onUnstable: () => {
+          if (state.lan.conn !== conn) return;
+          state.lan.unstable = true;
+          renderLanPanel();
+        },
+        onStable: () => {
+          if (state.lan.conn !== conn) return;
+          state.lan.unstable = false;
+          renderLanPanel();
+        },
+      },
+      extraHandlers || {}
+    );
+    const conn = new ChessLAN.Connection(handlers);
+    state.lan.conn = conn;
+    return conn;
+  }
+
+  function onLanOpen() {
+    clearTimeout(state.lan.connectTimer);
+    clearTimeout(state.lan.reconnectTimer);
+    state.lan.reconnectTimer = null;
+
+    const wasReconnect = state.lan.reconnecting || state.lan.phase === 'reconnecting';
+    state.lan.phase = 'connected';
+    state.lan.everConnected = true;
+    state.lan.reconnecting = false;
+    state.lan.reconnectAttempt = 0;
+    state.lan.unstable = false;
+    state.lan.pendingIn = null;
+    state.lan.pendingOut = null;
+    state.lan.overdueMs = 0;
+    hideLanError();
+    dom.lanModal.classList.add('hidden');
+
+    if (state.lan.isHost) {
+      const resume =
+        wasReconnect ||
+        (state.lan.resumeOnConnect &&
+          state.engine.history.length > 0 &&
+          !state.engine.getGameStatus().isOver);
+      if (!resume) {
+        stopClockLoop();
+        state.lan.myColor = state.lan.hostColorPref;
+        state.engine.reset();
+        resetClocks(state.timeMinutes);
+        state.gameOverShown = false;
+        dom.gameoverModal.classList.add('hidden');
+      }
+      clearBoardInteraction();
+      state.flipped = state.lan.myColor === 'b';
+      state.lan.ready = true;
+      lanSend(
+        Object.assign(
+          { t: 'hello', v: 1, name: state.lan.myName, isReconnect: wasReconnect },
+          buildSyncPayload()
+        )
+      );
+      ChessSound.playCastle();
+      if (wasReconnect) {
+        showToast(t('toastReconnected'), 'ok');
+      } else {
+        const side = state.lan.myColor === 'w' ? t('toastSideWhiteFirst') : t('toastSideBlackSecond');
+        const isRelay = state.lan.conn && state.lan.conn.transport === 'relay';
+        showToast(t(isRelay ? 'toastConnectedRelay' : 'toastConnected', { side }), 'ok');
+      }
+    } else {
+      state.lan.ready = wasReconnect;
+      lanSend({
+        t: 'hello',
+        v: 1,
+        name: state.lan.myName,
+        isReconnect: wasReconnect,
+        moves: wasReconnect ? serializeMoves() : undefined,
+        manualResult: wasReconnect ? state.engine.manualResult : undefined,
+        remainingMs: wasReconnect ? { w: state.remainingMs.w, b: state.remainingMs.b } : undefined,
+      });
+    }
+    state.lan.resumable = false;
+    if (state.lan.method === 'room' && state.lan.roomCode.length === 6) {
+      state.lan.lastRoomCode = state.lan.roomCode;
+    }
+    dom.lanRoomCodeIn.value = '';
+    saveLanSession();
+    startLanNetStatsPolling();
+    renderAll();
+    ensureClockRunning();
+  }
+
+  function stopLanNetStatsPolling() {
+    clearInterval(state.lan.netStatsTimer);
+    state.lan.netStatsTimer = null;
+    state.lan.netStats = null;
+  }
+
+  function formatEndpointDisplay(ep) {
+    if (!ep || !ep.address) return { short: t('netFetching'), full: '' };
+    const portPart = ep.port !== null && ep.port !== undefined ? ':' + ep.port : '';
+    const isV6 = ep.address.includes(':');
+    const full = (isV6 ? `[${ep.address}]` : ep.address) + portPart;
+    if (ep.isMdns && ep.address.length > 20) {
+      const base = ep.address.replace(/\.local$/i, '');
+      const compact = `${base.slice(0, 6)}…${base.slice(-4)}.local${portPart}`;
+      return { short: compact, full };
+    }
+    if (isV6 && ep.address.length > 22) {
+      const compact = `[${ep.address.slice(0, 10)}…${ep.address.slice(-6)}]${portPart}`;
+      return { short: compact, full };
+    }
+    return { short: full, full };
+  }
+
+  function formatRouteLabel(stats) {
+    if (!stats) return t('netRouteDefault');
+    const typeMap = {
+      host: t('netRouteHost'),
+      srflx: t('netRouteSrflx'),
+      prflx: t('netRoutePrflx'),
+      relay: t('netRouteRelay'),
+    };
+    const base = typeMap[stats.routeType] || t('netRouteDefault');
+    return stats.protocol ? `${base} · ${stats.protocol}` : base;
+  }
+
+  function renderLanNetPanel() {
+    const show = state.mode === 'lan' && state.lan.phase === 'connected';
+    dom.lanNetPanel.classList.toggle('hidden', !show);
+    if (!show) return;
+
+    const stats = state.lan.netStats;
+    dom.lanNetRoute.textContent = formatRouteLabel(stats);
+
+    dom.lanNetRtt.classList.remove('rtt-good', 'rtt-fair', 'rtt-poor');
+    if (stats && typeof stats.rttMs === 'number' && !Number.isNaN(stats.rttMs)) {
+      const ms = stats.rttMs;
+      const msText = ms < 1 ? '<1 ms' : `${Math.round(ms)} ms`;
+      if (ms <= 30) {
+        dom.lanNetRtt.textContent = t('netRttBest', { ms: msText });
+        dom.lanNetRtt.classList.add('rtt-good');
+      } else if (ms <= 100) {
+        dom.lanNetRtt.textContent = t('netRttGood', { ms: msText });
+        dom.lanNetRtt.classList.add('rtt-good');
+      } else if (ms <= 250) {
+        dom.lanNetRtt.textContent = t('netRttFair', { ms: msText });
+        dom.lanNetRtt.classList.add('rtt-fair');
+      } else {
+        dom.lanNetRtt.textContent = t('netRttPoor', { ms: msText });
+        dom.lanNetRtt.classList.add('rtt-poor');
+      }
+    } else {
+      dom.lanNetRtt.textContent = t('netMeasuring');
+    }
+
+    const isRelay = Boolean(stats && stats.routeType === 'relay');
+    if (dom.lanNetLocalLabel) {
+      dom.lanNetLocalLabel.textContent = isRelay ? t('netRelayCipherLabel') : t('netLocalLabel');
+    }
+    if (dom.lanNetRemoteLabel) {
+      dom.lanNetRemoteLabel.textContent = isRelay ? t('netRelayNodeLabel') : t('netRemoteLabel');
+    }
+
+    const localFmt = formatEndpointDisplay(stats && stats.local);
+    const remoteFmt = formatEndpointDisplay(stats && stats.remote);
+    dom.lanNetLocal.textContent = localFmt.short;
+    dom.lanNetLocal.title = localFmt.full || localFmt.short;
+    dom.lanNetRemote.textContent = remoteFmt.short;
+    dom.lanNetRemote.title = remoteFmt.full || remoteFmt.short;
+
+    const hasMdns = Boolean(
+      (stats && stats.local && stats.local.isMdns) ||
+        (stats && stats.remote && stats.remote.isMdns)
+    );
+    dom.lanNetNote.classList.toggle('hidden', !hasMdns);
+  }
+
+  async function refreshLanNetStats() {
+    const conn = state.lan.conn;
+    if (!conn || state.mode !== 'lan' || state.lan.phase !== 'connected') return;
+    const stats = await conn.getNetworkStats();
+    if (state.lan.conn !== conn || state.lan.phase !== 'connected') return;
+    if (stats) {
+      state.lan.netStats = stats;
+      renderLanNetPanel();
+    }
+  }
+
+  function startLanNetStatsPolling() {
+    stopLanNetStatsPolling();
+    setTimeout(refreshLanNetStats, 200);
+    setTimeout(refreshLanNetStats, 700);
+    state.lan.netStatsTimer = setInterval(refreshLanNetStats, 2000);
+  }
+
+  function stopLanReconnectTimers() {
+    clearTimeout(state.lan.reconnectTimer);
+    state.lan.reconnectTimer = null;
+  }
+
+  function startLanAutoReconnect(noticeText) {
+    if (
+      state.mode !== 'lan' ||
+      state.lan.method !== 'room' ||
+      state.lan.roomCode.length !== 6
+    ) {
+      return false;
+    }
+    const old = state.lan.conn;
+    state.lan.conn = null;
+    if (old) old.close();
+    clearTimeout(state.lan.connectTimer);
+    stopLanReconnectTimers();
+    stopLanNetStatsPolling();
+    stopClockLoop();
+    closeRequestModal();
+
+    state.lan.phase = 'reconnecting';
+    state.lan.reconnecting = true;
+    state.lan.ready = false;
+    state.lan.reconnectAttempt = 0;
+    state.lan.pendingIn = null;
+    state.lan.pendingOut = null;
+    state.lan.unstable = false;
+    state.lan.resumable = state.engine.history.length > 0 && !state.engine.getGameStatus().isOver;
+    saveLanSession();
+
+    if (noticeText) showToast(noticeText, 'warn');
+    renderAll();
+    scheduleLanReconnect(450);
+    return true;
+  }
+
+  function scheduleLanReconnect(overrideDelayMs) {
+    stopLanReconnectTimers();
+    if (state.mode !== 'lan' || state.lan.phase !== 'reconnecting') return;
+
+    if (navigator.onLine === false) {
+      renderAll();
+      state.lan.reconnectTimer = setTimeout(() => scheduleLanReconnect(3000), 3000);
+      return;
+    }
+
+    const idx = Math.min(state.lan.reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1);
+    const delay = typeof overrideDelayMs === 'number' ? overrideDelayMs : RECONNECT_BACKOFF_MS[idx];
+    state.lan.reconnectTimer = setTimeout(attemptLanReconnectNow, delay);
+  }
+
+  function triggerImmediateReconnect() {
+    if (state.mode !== 'lan' || state.lan.phase !== 'reconnecting') return;
+    const old = state.lan.conn;
+    state.lan.conn = null;
+    if (old) old.close();
+    stopLanReconnectTimers();
+    attemptLanReconnectNow();
+  }
+
+  function attemptLanReconnectNow() {
+    if (state.mode !== 'lan' || state.lan.phase !== 'reconnecting') return;
+    if (navigator.onLine === false) {
+      scheduleLanReconnect(3000);
+      return;
+    }
+
+    state.lan.reconnectAttempt++;
+    if (state.lan.reconnectAttempt > MAX_RECONNECT_ATTEMPTS) {
+      stopLanReconnectTimers();
+      state.lan.reconnecting = false;
+      state.lan.phase = 'disconnected';
+      state.lan.resumable = state.engine.history.length > 0 && !state.engine.getGameStatus().isOver;
+      showToast(t('toastReconnectTimeout'), 'warn');
+      renderLanModal();
+      renderAll();
+      return;
+    }
+
+    const code = state.lan.roomCode;
+    renderAll();
+
+    const conn = lanCreateConnection({
+      onRoomReady: () => {
+        if (state.lan.conn !== conn) return;
+        state.lan.reconnectAttempt = 0;
+        renderAll();
+      },
+      onSearching: () => {
+        if (state.lan.conn !== conn) return;
+        state.lan.reconnectAttempt = 0;
+        renderAll();
+      },
+      onPromotedToHost: (newPeerName) => {
+        if (state.lan.conn !== conn) return;
+        state.lan.isHost = true;
+        if (newPeerName) state.lan.peerName = cleanName(newPeerName, '');
+        saveLanSession();
+        renderAll();
+      },
+      onSignalError: () => {
+        if (state.lan.conn !== conn) return;
+        conn.close();
+        state.lan.conn = null;
+        if (state.lan.phase === 'reconnecting') {
+          scheduleLanReconnect();
+        }
+      },
+    });
+
+    try {
+      if (state.lan.isHost) {
+        conn.hostRoom(code);
+      } else {
+        conn.joinRoom(code, state.lan.myName, {
+          allowTakeover: true,
+          noTimeout: true,
+          fresh: false,
+        });
+      }
+    } catch (_) {
+      conn.close();
+      if (state.lan.conn === conn) state.lan.conn = null;
+      scheduleLanReconnect();
+    }
+  }
+
+  function onLanClosed(text, opts) {
+    const conn = state.lan.conn;
+    state.lan.conn = null;
+    if (conn) conn.close();
+    clearTimeout(state.lan.connectTimer);
+
+    const noAuto = Boolean(opts && opts.noAutoReconnect);
+    const canAutoReconnect =
+      !noAuto &&
+      state.mode === 'lan' &&
+      state.lan.method === 'room' &&
+      state.lan.roomCode.length === 6 &&
+      state.lan.everConnected &&
+      !state.engine.getGameStatus().isOver;
+
+    if (canAutoReconnect) {
+      startLanAutoReconnect(text);
+      return;
+    }
+
+    stopLanReconnectTimers();
+    stopLanNetStatsPolling();
+    if (state.lan.roomCode.length === 6) state.lan.lastRoomCode = state.lan.roomCode;
+    const wasConnected = state.lan.phase === 'connected';
+    state.lan.phase = 'disconnected';
+    state.lan.reconnecting = false;
+    state.lan.reconnectAttempt = 0;
+    state.lan.everConnected = false;
+    state.lan.roomCode = '';
+    state.lan.ready = false;
+    state.lan.pendingIn = null;
+    state.lan.pendingOut = null;
+    state.lan.pendingInPosKey = '';
+    state.lan.pendingOutPosKey = '';
+    state.lan.unstable = false;
+    closeRequestModal();
+    stopClockLoop();
+    state.lan.resumable = state.engine.history.length > 0 && !state.engine.getGameStatus().isOver;
+    if (!state.lan.resumable) resetLanUndoLimits();
+    if (!wasConnected && !dom.lanModal.classList.contains('hidden')) showLanError(text);
+    showToast(text, 'warn');
+    renderLanModal();
+    renderAll();
+  }
+
+  function lanDisconnect() {
+    const conn = state.lan.conn;
+    state.lan.conn = null;
+    if (conn) {
+      conn.send({ t: 'bye', reason: 'leave' });
+      setTimeout(() => conn.close(), 150);
+    }
+    clearTimeout(state.lan.connectTimer);
+    stopLanReconnectTimers();
+    stopLanNetStatsPolling();
+    clearLanSession();
+    if (state.lan.roomCode.length === 6) state.lan.lastRoomCode = state.lan.roomCode;
+    const wasConnected =
+      state.lan.phase === 'connected' || state.lan.phase === 'reconnecting';
+    state.lan.phase = 'idle';
+    state.lan.reconnecting = false;
+    state.lan.reconnectAttempt = 0;
+    state.lan.everConnected = false;
+    state.lan.roomCode = '';
+    state.lan.ready = false;
+    state.lan.pendingIn = null;
+    state.lan.pendingOut = null;
+    resetLanUndoLimits();
+    state.lan.unstable = false;
+    closeRequestModal();
+    stopClockLoop();
+    if (wasConnected) {
+      state.lan.resumable = state.engine.history.length > 0 && !state.engine.getGameStatus().isOver;
+    }
+    renderLanModal();
+    renderAll();
+  }
+
+  function showLanError(text) {
+    dom.lanError.textContent = text;
+    dom.lanError.classList.remove('hidden');
+  }
+
+  function hideLanError() {
+    dom.lanError.textContent = '';
+    dom.lanError.classList.add('hidden');
+  }
+
+  function renderLanPanel() {
+    if (state.mode !== 'lan') return;
+    const ph = state.lan.phase;
+    let text = t('lanIdle');
+    let cls = 'off';
+    if (ph === 'connected') {
+      if (!state.lan.ready) {
+        text = t('lanConnectedSyncing');
+        cls = 'busy';
+      } else {
+        const roomTag =
+          state.lan.method === 'room' && state.lan.roomCode
+            ? t('lanRoomTag', { code: ChessLAN.formatRoomCode(state.lan.roomCode) })
+            : '';
+        text = t('lanConnectedStatus', {
+          roomTag,
+          peer: getDisplayName(lanPeerColor()),
+          side: ChessI18n.sideName(state.lan.myColor),
+          unstable: state.lan.unstable ? t('lanUnstableSuffix') : '',
+        });
+        cls = state.lan.unstable ? 'warn' : 'ok';
+      }
+    } else if (ph === 'hosting') {
+      text =
+        state.lan.method === 'room' && state.lan.roomCode
+          ? t('lanHostingRoom', { code: ChessLAN.formatRoomCode(state.lan.roomCode) })
+          : t('lanHostingManual');
+      cls = 'busy';
+    } else if (ph === 'joining') {
+      text =
+        state.lan.method === 'room' && state.lan.roomCode
+          ? t('lanJoiningRoom', { code: ChessLAN.formatRoomCode(state.lan.roomCode) })
+          : t('lanJoiningManual');
+      cls = 'busy';
+    } else if (ph === 'reconnecting') {
+      const codeStr = state.lan.roomCode ? ` ${ChessLAN.formatRoomCode(state.lan.roomCode)}` : '';
+      text =
+        navigator.onLine === false
+          ? t('lanOfflineWait', { code: codeStr })
+          : state.lan.reconnectAttempt > 1
+            ? t('lanReconnectingTry', { code: codeStr, n: state.lan.reconnectAttempt })
+            : t('lanGuardingRoom', { code: codeStr });
+      cls = 'busy';
+    } else if (ph === 'disconnected') {
+      text = t('lanDisconnected');
+    }
+    dom.lanStatusText.textContent = text;
+    dom.lanDot.className = 'lan-dot ' + cls;
+
+    dom.btnLanConnect.classList.toggle('hidden', ph === 'connected' || ph === 'reconnecting');
+    dom.btnLanConnect.textContent =
+      ph === 'hosting' || ph === 'joining'
+        ? t('lanBtnContinue')
+        : ph === 'disconnected'
+          ? t('lanBtnReconnect')
+          : t('lanBtnConnect');
+    dom.btnLanRetry.classList.toggle('hidden', ph !== 'reconnecting');
+    if (dom.btnLanSwap) {
+      dom.btnLanSwap.classList.toggle('hidden', ph !== 'connected');
+      dom.btnLanSwap.textContent = t('lanBtnSwap');
+      dom.btnLanSwap.disabled = !lanIsReady() || Boolean(state.lan.pendingOut || state.lan.pendingIn);
+    }
+    dom.btnLanDisconnect.classList.toggle('hidden', ph === 'idle' || ph === 'disconnected');
+    dom.btnLanDisconnect.textContent =
+      ph === 'connected'
+        ? t('lanBtnDisconnect')
+        : ph === 'reconnecting'
+          ? t('lanBtnStopWait')
+          : t('lanBtnCancelConn');
+
+    if (state.lan.pendingOut) {
+      dom.lanPending.classList.remove('hidden');
+      dom.lanPendingText.textContent = t('lanPendingBar', { ask: getLanReqText(state.lan.pendingOut).ask });
+    } else {
+      dom.lanPending.classList.add('hidden');
+    }
+    renderLanNetPanel();
+  }
+
+  function renderLanModal() {
+    const ph = state.lan.phase;
+    const isManual = state.lan.method === 'manual';
+    let view = 'choose';
+    if (ph === 'hosting') view = isManual ? 'host' : 'room-host';
+    else if (ph === 'joining') view = isManual ? 'guest' : 'room-guest';
+
+    dom.lanViewChoose.classList.toggle('hidden', view !== 'choose');
+    dom.lanViewRoomHost.classList.toggle('hidden', view !== 'room-host');
+    dom.lanViewRoomGuest.classList.toggle('hidden', view !== 'room-guest');
+    dom.lanViewHost.classList.toggle('hidden', view !== 'host');
+    dom.lanViewGuest.classList.toggle('hidden', view !== 'guest');
+    dom.btnLanBack.classList.toggle('hidden', view === 'choose');
+
+    dom.lanSubtitle.textContent = isManual ? t('lanSubtitleManual') : t('lanSubtitleRoom');
+
+    if (view === 'choose') {
+      dom.lanQuickPanel.classList.toggle('hidden', isManual);
+      dom.lanManualPanel.classList.toggle('hidden', !isManual);
+      dom.btnLanToggleMethod.textContent = isManual ? t('lanSwitchToRoom') : t('lanSwitchToManual');
+
+      if (document.activeElement !== dom.lanNameInput) dom.lanNameInput.value = state.lan.myName;
+      dom.lanColorSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.color === state.lan.hostColorPref);
+      });
+      const canResume =
+        state.lan.resumable &&
+        state.engine.history.length > 0 &&
+        !state.engine.getGameStatus().isOver;
+      dom.lanResumeWrap.classList.toggle('hidden', !canResume);
+      if (canResume) {
+        const keepCode =
+          state.lan.lastRoomCode && state.lan.lastRoomCode.length === 6
+            ? t('lanResumeKeepCode', { code: ChessLAN.formatRoomCode(state.lan.lastRoomCode) })
+            : '';
+        dom.lanResumeText.textContent = t('lanResumeDetail', {
+          round: state.engine.fullMoveNumber,
+          side: ChessI18n.sideName(state.lan.myColor),
+          keepCode,
+        });
+      }
+      dom.lanColorGroup.classList.toggle('disabled-group', canResume && dom.lanResume.checked);
+      dom.lanTimerNote.textContent = t('lanTimerNote', {
+        time: state.timeMinutes ? t('timerPerSide', { n: state.timeMinutes }) : t('timerNone'),
+      });
+    }
+  }
+
+  function openLanModal() {
+    renderLanModal();
+    dom.lanModal.classList.remove('hidden');
+  }
+
+  function readLanSetupInputs() {
+    state.lan.myName = cleanName(dom.lanNameInput.value, '');
+    savePrefs();
+  }
+
+  // 6 位数字房间号：创建房间
+  function lanStartRoomHosting() {
+    if (!ChessLAN.isSupported()) {
+      showLanError(t('lanErrUnsupported'));
+      return;
+    }
+    readLanSetupInputs();
+    stopLanReconnectTimers();
+    state.lan.method = 'room';
+    state.lan.everConnected = false;
+    state.lan.reconnecting = false;
+    state.lan.resumeOnConnect =
+      !dom.lanResumeWrap.classList.contains('hidden') && dom.lanResume.checked;
+    state.lan.isHost = true;
+    state.lan.phase = 'hosting';
+    const code =
+      state.lan.resumeOnConnect && state.lan.lastRoomCode.length === 6
+        ? state.lan.lastRoomCode
+        : ChessLAN.generateRoomCode();
+    state.lan.roomCode = code;
+    hideLanError();
+
+    dom.lanRoomCodeOut.textContent = ChessLAN.formatRoomCode(code);
+    dom.lanRoomHostStatus.textContent = t('lanRoomPreparing');
+    renderLanModal();
+    renderAll();
+
+    const conn = lanCreateConnection({
+      onRoomReady: () => {
+        if (state.lan.conn !== conn) return;
+        dom.lanRoomHostStatus.textContent = t('lanRoomReadyWait');
+      },
+      onPeerFound: (guestName) => {
+        if (state.lan.conn !== conn) return;
+        if (guestName) state.lan.peerName = cleanName(guestName, '');
+        dom.lanRoomHostStatus.textContent = guestName
+          ? t('lanPeerFoundNamed', { name: guestName })
+          : t('lanPeerFoundAnon');
+      },
+      onSignalError: (errMsg) => {
+        if (state.lan.conn !== conn) return;
+        conn.close();
+        state.lan.conn = null;
+        state.lan.phase = 'idle';
+        state.lan.roomCode = '';
+        renderLanModal();
+        renderAll();
+        showLanError(errMsg);
+      },
+    });
+
+    try {
+      conn.hostRoom(code);
+    } catch (err) {
+      conn.close();
+      state.lan.conn = null;
+      state.lan.phase = 'idle';
+      state.lan.roomCode = '';
+      renderLanModal();
+      renderAll();
+      showLanError(t('lanErrCreateFailed', { err: err && err.message ? err.message : err }));
+    }
+  }
+
+  // 6 位数字房间号：加入房间
+  function lanStartRoomJoining() {
+    if (!ChessLAN.isSupported()) {
+      showLanError(t('lanErrUnsupported'));
+      return;
+    }
+    const code = ChessLAN.normalizeRoomCode(dom.lanRoomCodeIn.value);
+    if (code.length !== 6) {
+      showLanError(t('lanErrNeed6Digits'));
+      dom.lanRoomCodeIn.focus();
+      return;
+    }
+    readLanSetupInputs();
+    stopLanReconnectTimers();
+    state.lan.method = 'room';
+    state.lan.everConnected = false;
+    state.lan.reconnecting = false;
+    state.lan.isHost = false;
+    state.lan.phase = 'joining';
+    state.lan.roomCode = code;
+    hideLanError();
+
+    dom.lanRoomJoiningCode.textContent = ChessLAN.formatRoomCode(code);
+    dom.lanRoomGuestStatus.textContent = t('lanRoomJoiningInit');
+    renderLanModal();
+    renderAll();
+
+    const conn = lanCreateConnection({
+      onSearching: () => {
+        if (state.lan.conn !== conn) return;
+        dom.lanRoomGuestStatus.textContent = t('lanRoomSearching', { code: ChessLAN.formatRoomCode(code) });
+      },
+      onPeerFound: () => {
+        if (state.lan.conn !== conn) return;
+        dom.lanRoomGuestStatus.textContent = t('lanRoomFoundHost');
+      },
+      onSignalError: (errMsg) => {
+        if (state.lan.conn !== conn) return;
+        conn.close();
+        state.lan.conn = null;
+        state.lan.phase = 'idle';
+        state.lan.roomCode = '';
+        renderLanModal();
+        renderAll();
+        showLanError(errMsg);
+      },
+    });
+
+    try {
+      conn.joinRoom(code, state.lan.myName);
+    } catch (err) {
+      conn.close();
+      state.lan.conn = null;
+      state.lan.phase = 'idle';
+      state.lan.roomCode = '';
+      renderLanModal();
+      renderAll();
+      showLanError(t('lanErrJoinFailed', { err: err && err.message ? err.message : err }));
+    }
+  }
+
+  async function lanStartHosting() {
+    if (!ChessLAN.isSupported()) {
+      showLanError(t('lanErrUnsupported'));
+      return;
+    }
+    readLanSetupInputs();
+    state.lan.method = 'manual';
+    state.lan.roomCode = '';
+    state.lan.resumeOnConnect =
+      !dom.lanResumeWrap.classList.contains('hidden') && dom.lanResume.checked;
+    state.lan.isHost = true;
+    state.lan.phase = 'hosting';
+    hideLanError();
+    dom.lanInviteOut.value = '';
+    dom.lanAnswerIn.value = '';
+    dom.lanHostStatus.textContent = '';
+    dom.btnCopyInvite.disabled = true;
+    renderLanModal();
+    renderAll();
+
+    const conn = lanCreateConnection();
+    try {
+      const code = await conn.createInvite();
+      if (state.lan.conn !== conn) return;
+      dom.lanInviteOut.value = code;
+      dom.btnCopyInvite.disabled = false;
+      dom.lanHostStatus.textContent = t('lanHostWaitingAnswer');
+    } catch (err) {
+      if (state.lan.conn !== conn) return;
+      conn.close();
+      state.lan.conn = null;
+      state.lan.phase = 'idle';
+      renderLanModal();
+      renderAll();
+      showLanError(t('lanErrGenInviteFailed', { err: err && err.message ? err.message : err }));
+    }
+  }
+
+  async function lanHostConnect() {
+    const conn = state.lan.conn;
+    if (!conn || state.lan.phase !== 'hosting') return;
+    const text = dom.lanAnswerIn.value.trim();
+    if (!text) {
+      showLanError(t('lanErrNeedAnswer'));
+      return;
+    }
+    hideLanError();
+    try {
+      await conn.completeInvite(text);
+      dom.lanHostStatus.textContent = t('lanHostConnectingPeer');
+      clearTimeout(state.lan.connectTimer);
+      state.lan.connectTimer = setTimeout(() => {
+        if (state.lan.conn === conn && state.lan.phase === 'hosting') {
+          dom.lanHostStatus.textContent = '';
+          showLanError(t('lanHostConnectTimeout'));
+        }
+      }, 20000);
+    } catch (err) {
+      showLanError(err && err.message ? err.message : String(err));
+    }
+  }
+
+  function lanStartJoining() {
+    if (!ChessLAN.isSupported()) {
+      showLanError(t('lanErrUnsupported'));
+      return;
+    }
+    readLanSetupInputs();
+    if (state.lan.conn) {
+      state.lan.conn.close();
+      state.lan.conn = null;
+    }
+    state.lan.method = 'manual';
+    state.lan.roomCode = '';
+    state.lan.isHost = false;
+    state.lan.phase = 'joining';
+    hideLanError();
+    dom.lanInviteIn.value = '';
+    dom.lanAnswerOut.value = '';
+    dom.lanGuestStep2.classList.add('hidden');
+    dom.lanGuestStatus.textContent = '';
+    renderLanModal();
+    renderAll();
+    setTimeout(() => dom.lanInviteIn.focus(), 60);
+  }
+
+  async function lanGenerateAnswer() {
+    if (state.lan.phase !== 'joining') return;
+    const text = dom.lanInviteIn.value.trim();
+    if (!text) {
+      showLanError(t('lanErrNeedInvite'));
+      return;
+    }
+    hideLanError();
+    const conn = lanCreateConnection();
+    dom.btnLanGenAnswer.disabled = true;
+    dom.lanGuestStep2.classList.add('hidden');
+    dom.lanGuestStatus.textContent = t('lanGuestGenerating');
+    try {
+      const code = await conn.acceptInvite(text);
+      if (state.lan.conn !== conn) return;
+      dom.lanAnswerOut.value = code;
+      dom.lanGuestStep2.classList.remove('hidden');
+      dom.lanGuestStatus.textContent = t('lanGuestSendAnswerTip');
+    } catch (err) {
+      if (state.lan.conn === conn) {
+        conn.close();
+        state.lan.conn = null;
+      }
+      dom.lanGuestStatus.textContent = '';
+      showLanError(err && err.message ? err.message : String(err));
+    } finally {
+      dom.btnLanGenAnswer.disabled = false;
+    }
+  }
+
+  function copyText(text) {
+    if (!text) return;
+    const done = (ok) =>
+      showToast(ok ? t('toastCopied') : t('toastCopyFail'), ok ? 'ok' : 'warn');
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (_) {}
+      ta.remove();
+      done(ok);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => done(true)).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function shareText(text) {
+    if (!text || !navigator.share) return;
+    navigator.share({ title: t('lanShareCodeTitle'), text }).catch(() => {});
+  }
+
+  function pasteInto(textarea) {
+    if (navigator.clipboard && navigator.clipboard.readText && window.isSecureContext) {
+      navigator.clipboard
+        .readText()
+        .then((val) => {
+          textarea.value = val || '';
+          textarea.focus();
+        })
+        .catch(() => {
+          textarea.focus();
+          showToast(t('toastPasteManual'));
+        });
+    } else {
+      textarea.focus();
+      showToast(t('toastPasteManual'));
+    }
+  }
+
+  function bindLanEvents() {
+    dom.btnLanConnect.addEventListener('click', openLanModal);
+    dom.btnLanRetry.addEventListener('click', () => {
+      state.lan.reconnectAttempt = 0;
+      showToast(t('toastRetrying'));
+      triggerImmediateReconnect();
+    });
+    if (dom.btnLanSwap) {
+      dom.btnLanSwap.addEventListener('click', () => {
+        if (!lanIsReady() || state.lan.pendingOut || state.lan.pendingIn) return;
+        if (state.engine.history.length === 0 || state.engine.getGameStatus().isOver) {
+          sendLanRequest('rematch_swap');
+        } else {
+          openConfirmModal(t('confirmLanSwapTitle'), t('confirmLanSwapMsg'), () =>
+            sendLanRequest('rematch_swap')
+          );
+        }
+      });
+    }
+    dom.btnLanDisconnect.addEventListener('click', () => {
+      if (state.lan.phase === 'connected') {
+        openConfirmModal(t('confirmDisconnectTitle'), t('confirmDisconnectMsg'), lanDisconnect);
+      } else if (state.lan.phase === 'reconnecting') {
+        stopLanReconnectTimers();
+        clearLanSession();
+        if (state.lan.conn) {
+          state.lan.conn.close();
+          state.lan.conn = null;
+        }
+        state.lan.reconnecting = false;
+        state.lan.everConnected = false;
+        state.lan.phase = 'disconnected';
+        if (state.lan.roomCode.length === 6) state.lan.lastRoomCode = state.lan.roomCode;
+        state.lan.roomCode = '';
+        state.lan.resumable = state.engine.history.length > 0 && !state.engine.getGameStatus().isOver;
+        showToast(t('toastStoppedWait'));
+        renderLanModal();
+        renderAll();
+      } else {
+        lanDisconnect();
+      }
+    });
+    dom.btnLanCancelReq.addEventListener('click', cancelLanRequest);
+
+    dom.btnLanClose.addEventListener('click', () => dom.lanModal.classList.add('hidden'));
+    dom.btnLanDone.addEventListener('click', () => dom.lanModal.classList.add('hidden'));
+    dom.btnLanBack.addEventListener('click', () => {
+      hideLanError();
+      state.lan.roomCode = '';
+      lanDisconnect();
+    });
+
+    dom.btnLanToggleMethod.addEventListener('click', () => {
+      hideLanError();
+      state.lan.method = state.lan.method === 'room' ? 'manual' : 'room';
+      renderLanModal();
+    });
+
+    dom.btnLanRoomCreate.addEventListener('click', lanStartRoomHosting);
+    dom.btnLanRoomJoin.addEventListener('click', lanStartRoomJoining);
+    dom.lanRoomCodeIn.addEventListener('input', () => {
+      const digits = ChessLAN.normalizeRoomCode(dom.lanRoomCodeIn.value);
+      dom.lanRoomCodeIn.value = digits.length > 3 ? digits.slice(0, 3) + ' ' + digits.slice(3) : digits;
+    });
+    dom.lanRoomCodeIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') lanStartRoomJoining();
+    });
+    dom.btnCopyRoomCode.addEventListener('click', () => copyText(state.lan.roomCode));
+
+    dom.lanNameInput.addEventListener('input', () => {
+      state.lan.myName = cleanName(dom.lanNameInput.value, '');
+    });
+    dom.lanNameInput.addEventListener('change', () => {
+      readLanSetupInputs();
+      if (lanIsReady()) lanSend({ t: 'name', name: state.lan.myName });
+      renderPlayerBars();
+    });
+    dom.lanColorSwitcher.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.lan.hostColorPref = btn.dataset.color === 'b' ? 'b' : 'w';
+      savePrefs();
+      renderLanModal();
+    });
+    dom.lanResume.addEventListener('change', renderLanModal);
+
+    dom.btnLanCreate.addEventListener('click', lanStartHosting);
+    dom.btnLanJoin.addEventListener('click', lanStartJoining);
+    dom.btnLanHostConnect.addEventListener('click', lanHostConnect);
+    dom.btnLanGenAnswer.addEventListener('click', lanGenerateAnswer);
+
+    dom.btnCopyInvite.addEventListener('click', () => copyText(dom.lanInviteOut.value));
+    dom.btnCopyAnswer.addEventListener('click', () => copyText(dom.lanAnswerOut.value));
+    dom.btnPasteAnswer.addEventListener('click', () => pasteInto(dom.lanAnswerIn));
+    dom.btnPasteInvite.addEventListener('click', () => pasteInto(dom.lanInviteIn));
+    [dom.lanInviteOut, dom.lanAnswerOut].forEach((ta) => {
+      ta.addEventListener('focus', () => ta.select());
+    });
+
+    if (navigator.share) {
+      dom.btnShareRoomCode.classList.remove('hidden');
+      dom.btnShareInvite.classList.remove('hidden');
+      dom.btnShareAnswer.classList.remove('hidden');
+      dom.btnShareRoomCode.addEventListener('click', () =>
+        shareText(t('lanShareRoomText', { code: ChessLAN.formatRoomCode(state.lan.roomCode) }))
+      );
+      dom.btnShareInvite.addEventListener('click', () => shareText(dom.lanInviteOut.value));
+      dom.btnShareAnswer.addEventListener('click', () => shareText(dom.lanAnswerOut.value));
+    }
+
+    dom.btnRequestAccept.addEventListener('click', () => respondLanRequest(true));
+    dom.btnRequestDecline.addEventListener('click', () => respondLanRequest(false));
+
+    dom.btnGameoverSwap.addEventListener('click', () => {
+      dom.gameoverModal.classList.add('hidden');
+      sendLanRequest('rematch_swap');
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (state.mode === 'lan' && state.lan.everConnected) {
+        saveLanSession();
+        if (state.lan.conn) lanSend({ t: 'bye', reason: 'reload' });
+      } else if (state.lan.conn) {
+        lanSend({ t: 'bye', reason: 'leave' });
+      }
+    });
+
+    window.addEventListener('online', () => {
+      if (state.mode === 'lan' && state.lan.phase === 'reconnecting') {
+        state.lan.reconnectAttempt = 0;
+        showToast(t('toastOnlineRetry'), 'ok');
+        triggerImmediateReconnect();
+      }
+    });
+
+    window.addEventListener('offline', () => {
+      if (state.mode === 'lan' && state.lan.phase === 'connected') {
+        state.lan.unstable = true;
+        renderLanPanel();
+        showToast(t('toastOffline'), 'warn');
+      } else if (state.mode === 'lan' && state.lan.phase === 'reconnecting') {
+        renderAll();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || state.mode !== 'lan') return;
+      if (state.lan.phase === 'connected' && state.lan.conn) {
+        state.lan.conn.probeNow();
+      } else if (state.lan.phase === 'reconnecting') {
+        state.lan.reconnectAttempt = 0;
+        triggerImmediateReconnect();
+      }
+    });
+  }
+
+  // =========================================================
+  // 事件绑定与启动
+  // =========================================================
+  function bindEvents() {
+    dom.boardGrid.addEventListener('pointerdown', onBoardPointerDown);
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerUp);
+
+    // Language switcher
+    if (dom.langSwitcher) {
+      dom.langSwitcher.addEventListener('change', () => {
+        state.langUserChosen = true;
+        applyLanguage(dom.langSwitcher.value);
+        savePrefs();
+      });
+    }
+
+    // Theme chips
+    document.querySelectorAll('.theme-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.theme = btn.dataset.themeChoice;
+        savePrefs();
+        renderControls();
+      });
+    });
+
+    // Sound toggle
+    dom.btnSound.addEventListener('click', () => {
+      state.soundEnabled = !state.soundEnabled;
+      savePrefs();
+      renderControls();
+      if (state.soundEnabled) ChessSound.playMove();
+    });
+
+    // Guide modal
+    dom.btnGuide.addEventListener('click', () => dom.guideModal.classList.remove('hidden'));
+    dom.btnGuideClose.addEventListener('click', () => dom.guideModal.classList.add('hidden'));
+    dom.btnGuideOk.addEventListener('click', () => dom.guideModal.classList.add('hidden'));
+    dom.guideModal.addEventListener('click', (e) => {
+      if (e.target === dom.guideModal) dom.guideModal.classList.add('hidden');
+    });
+
+    // Mode switch
+    dom.modeSwitcher.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn || btn.dataset.mode === state.mode) return;
+      const nextMode = btn.dataset.mode;
+      const lanActive =
+        state.mode === 'lan' && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected';
+      const apply = () => {
+        if (state.mode === 'lan') {
+          lanDisconnect();
+          dom.lanModal.classList.add('hidden');
+        }
+        state.mode = nextMode;
+        if (nextMode === 'teach') {
+          // 教学对战默认孩子执白先走，且自动唤醒 3D 公主助教带教
+          state.humanColor = 'w';
+          state.flipped = false;
+          if (!state.coachEnabled) {
+            state.coachEnabled = true;
+            savePrefs();
+          }
+        } else if (nextMode === 'ai') {
+          state.flipped = state.humanColor === 'b';
+        }
+        if (nextMode === 'lan') {
+          state.lan.phase = 'idle';
+          state.lan.peerName = '';
+          state.lan.myColor = state.lan.hostColorPref;
+        }
+        startNewGame();
+        if (nextMode === 'lan') openLanModal();
+      };
+      if (lanActive) {
+        openConfirmModal(t('confirmLeaveLanTitle'), t('confirmLeaveLanMsg'), apply);
+      } else if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
+        openConfirmModal(t('confirmSwitchModeTitle'), t('confirmSwitchModeMsg'), apply);
+      } else {
+        apply();
+      }
+    });
+
+    // AI difficulty switch
+    dom.difficultySwitcher.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn || btn.dataset.level === state.aiLevel) return;
+      state.aiLevel = btn.dataset.level;
+      saveGameState();
+      renderPlayerBars();
+      renderControls();
+    });
+
+    // Human color in AI mode
+    dom.humanColorSwitcher.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn || btn.dataset.color === state.humanColor) return;
+      const nextColor = btn.dataset.color;
+      const apply = () => {
+        state.humanColor = nextColor;
+        state.flipped = nextColor === 'b';
+        startNewGame();
+      };
+      if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
+        openConfirmModal(t('confirmSwitchColorTitle'), t('confirmSwitchColorMsg'), apply);
+      } else {
+        apply();
+      }
+    });
+
+    // Timer switch
+    dom.timerSwitcher.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      const mins = Number(btn.dataset.minutes);
+      if (mins === state.timeMinutes) return;
+
+      if (state.engine.history.length === 0) {
+        resetClocks(mins);
+        saveGameState();
+        renderPlayerBars();
+        renderControls();
+      } else {
+        openConfirmModal(
+          t('confirmTimerTitle'),
+          t('confirmTimerMsg', { time: mins === 0 ? t('timerNone') : t('timerPerSide', { n: mins }) }),
+          () => {
+            resetClocks(mins);
+            startNewGame();
+          }
+        );
+      }
+    });
+
+    // Toggles
+    dom.toggleZhLabels.addEventListener('change', () => {
+      state.showZhLabels = dom.toggleZhLabels.checked;
+      savePrefs();
+      renderControls();
+    });
+
+    dom.toggleAutoFlip.addEventListener('change', () => {
+      state.autoFlip = dom.toggleAutoFlip.checked;
+      if (state.autoFlip && state.mode === 'pvp') {
+        state.flipped = state.engine.turn === 'b';
+      }
+      savePrefs();
+      renderAll();
+    });
+
+    if (dom.toggleCoach) {
+      dom.toggleCoach.addEventListener('change', () => {
+        state.coachEnabled = dom.toggleCoach.checked;
+        savePrefs();
+        if (!state.coachEnabled) {
+          stopCoachSpeech();
+        } else if (!state.coachEval && state.engine.history.length > 0) {
+          const hist = state.engine.history;
+          const perspectiveColor = getCoachPerspectiveColor();
+          let targetRec = hist[hist.length - 1];
+          if (perspectiveColor && targetRec.color !== perspectiveColor && !targetRec.givesCheckmate) {
+            for (let i = hist.length - 1; i >= 0; i--) {
+              if (hist[i].color === perspectiveColor) {
+                targetRec = hist[i];
+                break;
+              }
+            }
+          }
+          scheduleCoachEvaluation(targetRec);
+        }
+        renderBoard();
+        renderCoachCard(false, false);
+      });
+    }
+
+    if (dom.btnCoachVoice) {
+      dom.btnCoachVoice.addEventListener('click', () => {
+        state.coachVoiceEnabled = !state.coachVoiceEnabled;
+        savePrefs();
+        renderCoachVoiceButton();
+        if (coach3D) coach3D.setVoiceEnabled(state.coachEnabled && state.coachVoiceEnabled);
+        if (!state.coachVoiceEnabled) {
+          stopCoachSpeech();
+        } else if (state.coachEnabled) {
+          const payload = getCoachSpokenPayload();
+          if (payload) speakCoachLine(payload.text, payload.tier, { withSfx: false, interrupt: true });
+        }
+      });
+    }
+
+    if (dom.btnCoachReplay) {
+      dom.btnCoachReplay.addEventListener('click', () => {
+        if (!state.coachEnabled) return;
+        const payload = getCoachSpokenPayload();
+        if (!payload) return;
+        if (!state.coachVoiceEnabled) {
+          state.coachVoiceEnabled = true;
+          savePrefs();
+          renderCoachVoiceButton();
+          if (coach3D) coach3D.setVoiceEnabled(true);
+        }
+        if (coach3D) coach3D.setMood(payload.tier, true);
+        speakCoachLine(payload.text, payload.tier, { withSfx: false, interrupt: true });
+      });
+    }
+
+    if (dom.coach3dStage) {
+      dom.coach3dStage.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (coach3D) coach3D.poke();
+          handleCoachPoke();
+        }
+      });
+    }
+
+    if (dom.coachPersonaSwitcher) {
+      dom.coachPersonaSwitcher.addEventListener('click', (e) => {
+        const btn = e.target.closest('.persona-btn');
+        if (!btn) return;
+        const next = btn.dataset.persona === 'snow' ? 'snow' : 'ice';
+        if (next === state.coachPersona) return;
+        state.coachPersona = next;
+        savePrefs();
+        if (coach3D) coach3D.setPersona(next, true);
+        if (state.soundEnabled && typeof ChessSound !== 'undefined' && ChessSound.playCoachSFX) {
+          ChessSound.playCoachSFX('excellent');
+        }
+        renderCoachCard(false, false);
+      });
+    }
+
+    // Editable player names
+    [dom.nameTop, dom.nameBottom].forEach((input) => {
+      input.addEventListener('input', () => {
+        input.style.width = calcInputWidthCss(input.value || ChessI18n.sideName('w'));
+      });
+      input.addEventListener('change', () => {
+        const color = input.dataset.color;
+        if (!color) return;
+        if (state.mode === 'lan') {
+          if (color === state.lan.myColor) {
+            const raw = cleanName(input.value, '');
+            state.lan.myName = ChessI18n.isDefaultSideName(raw) ? '' : raw;
+            input.value = getDisplayName(color);
+            input.style.width = calcInputWidthCss(input.value);
+            savePrefs();
+            if (lanIsReady()) lanSend({ t: 'name', name: state.lan.myName });
+            renderStatusCard();
+          }
+          return;
+        }
+        const trimmed = input.value.trim();
+        state.playerNames[color] = ChessI18n.isDefaultSideName(trimmed) ? '' : trimmed;
+        const shown = getDisplayName(color);
+        input.value = shown;
+        input.style.width = calcInputWidthCss(shown);
+        savePrefs();
+        renderStatusCard();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') input.blur();
+      });
+    });
+
+    // Action buttons
+    dom.btnUndo.addEventListener('click', handleUndo);
+    dom.btnHint.addEventListener('click', handleHint);
+    dom.btnFlip.addEventListener('click', () => {
+      state.flipped = !state.flipped;
+      saveGameState();
+      renderAll();
+    });
+
+    dom.btnRestart.addEventListener('click', () => {
+      if (state.mode === 'lan' && state.lan.phase === 'connected') {
+        if (!lanIsReady()) return;
+        if (state.engine.history.length === 0) {
+          showToast(t('toastAlreadyNewGame'));
+          return;
+        }
+        if (state.engine.getGameStatus().isOver) {
+          sendLanRequest('rematch');
+        } else {
+          openConfirmModal(t('confirmLanRestartTitle'), t('confirmLanRestartMsg'), () =>
+            sendLanRequest('rematch')
+          );
+        }
+        return;
+      }
+      if (state.engine.history.length === 0 || state.engine.getGameStatus().isOver) {
+        startNewGame();
+      } else {
+        openConfirmModal(t('confirmRestartTitle'), t('confirmRestartMsg'), startNewGame);
+      }
+    });
+
+    dom.btnDraw.addEventListener('click', () => {
+      if (state.engine.getGameStatus().isOver) return;
+      if (state.mode === 'lan') {
+        if (!lanIsReady()) return;
+        openConfirmModal(t('confirmLanDrawTitle'), t('confirmLanDrawMsg'), () => sendLanRequest('draw'));
+        return;
+      }
+      openConfirmModal(t('confirmDrawTitle'), t('confirmDrawMsg'), () => {
+        cancelAI();
+        stopClockLoop();
+        state.engine.declareDraw(t('reasonDrawAgreed'));
+        state.gameOverShown = true;
+        ChessSound.playDraw();
+        saveGameState();
+        renderAll();
+        showGameOverModal();
+      });
+    });
+
+    dom.btnResign.addEventListener('click', () => {
+      if (state.engine.getGameStatus().isOver) return;
+      const loser =
+        state.mode === 'ai' || state.mode === 'teach'
+          ? state.humanColor
+          : state.mode === 'lan'
+            ? state.lan.myColor
+            : state.engine.turn;
+      if (state.mode === 'lan' && !lanIsReady()) return;
+      const loserName = getDisplayName(loser);
+      openConfirmModal(t('confirmResignTitle'), t('confirmResignMsg', { name: loserName }), () => {
+        cancelAI();
+        stopClockLoop();
+        state.engine.resign(loser);
+        if (state.mode === 'lan') {
+          lanSend({ t: 'resign' });
+          saveLanSession();
+        }
+        state.gameOverShown = true;
+        ChessSound.playWin();
+        saveGameState();
+        renderAll();
+        showGameOverModal();
+      });
+    });
+
+    // Promotion cancel
+    dom.promoCancel.addEventListener('click', () => {
+      state.pendingPromotion = null;
+      dom.promoModal.classList.add('hidden');
+      renderBoard();
+    });
+
+    // Game over modal
+    dom.btnGameoverReview.addEventListener('click', () => {
+      dom.gameoverModal.classList.add('hidden');
+    });
+    dom.btnGameoverAgain.addEventListener('click', () => {
+      if (lanIsReady()) {
+        dom.gameoverModal.classList.add('hidden');
+        sendLanRequest('rematch');
+      } else {
+        startNewGame();
+      }
+    });
+
+    // Confirm modal
+    dom.btnConfirmCancel.addEventListener('click', closeConfirmModal);
+    dom.btnConfirmOk.addEventListener('click', () => {
+      const fn = confirmCallback;
+      closeConfirmModal();
+      if (fn) fn();
+    });
+    dom.confirmModal.addEventListener('click', (e) => {
+      if (e.target === dom.confirmModal) closeConfirmModal();
+    });
+
+    // Keyboard shortcuts (Escape closes secondary modals)
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!dom.confirmModal.classList.contains('hidden')) closeConfirmModal();
+        else if (!dom.lanModal.classList.contains('hidden')) dom.lanModal.classList.add('hidden');
+        else if (!dom.guideModal.classList.contains('hidden')) dom.guideModal.classList.add('hidden');
+        else if (!dom.gameoverModal.classList.contains('hidden')) dom.gameoverModal.classList.add('hidden');
+        else if (!dom.promoModal.classList.contains('hidden')) {
+          state.pendingPromotion = null;
+          dom.promoModal.classList.add('hidden');
+          renderBoard();
+        }
+      }
+    });
+  }
+
+  function applyLanguage(lang) {
+    stopCoachSpeech();
+    state.lang = ChessI18n.setLang(lang);
+    populateGuideModal();
+    renderAll();
+    if (!dom.lanModal.classList.contains('hidden')) renderLanModal();
+    if (!dom.gameoverModal.classList.contains('hidden')) showGameOverModal();
+    if (!dom.promoModal.classList.contains('hidden') && state.pendingPromotion) {
+      openPromotionModal(state.pendingPromotion.color);
+    }
+    if (!dom.requestModal.classList.contains('hidden') && state.lan.pendingIn) {
+      openRequestModal(state.lan.pendingIn);
+    }
+  }
+
+  function init() {
+    loadPrefs();
+    if (dom.coach3dStage && typeof ChessCoach3D !== 'undefined') {
+      coach3D = new ChessCoach3D.Coach3D(dom.coach3dStage, {
+        persona: state.coachPersona,
+        onPoke: handleCoachPoke,
+      });
+      coach3D.setVoiceEnabled(state.coachEnabled && state.coachVoiceEnabled);
+    }
+    const restoredLan = restoreLanSessionOnInit();
+    if (!restoredLan) {
+      loadGameState();
+    }
+    bindEvents();
+    bindLanEvents();
+    applyLanguage(state.lang);
+
+    if (restoredLan) {
+      startLanAutoReconnect(
+        t('toastRestoredLan', { code: ChessLAN.formatRoomCode(state.lan.roomCode) })
+      );
+      return;
+    }
+
+    if (state.engine.getGameStatus().isOver) {
+      state.gameOverShown = true;
+    } else {
+      ensureClockRunning();
+      maybeTriggerAI();
+    }
+  }
+
+  init();
+})();

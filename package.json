@@ -1,0 +1,13 @@
+{
+  "name": "family-chess-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency web chess game for kids & parents with 3D virtual coach and Microsoft Neural TTS",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@vercel/functions": "^3.9.0",
+    "msedge-tts": "^2.1.1"
+  }
+}
