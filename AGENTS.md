@@ -127,7 +127,7 @@ vercel deploy --prod
 
 ### 4.6 Adaptive Senior/Kid-Friendly Layout & Theme Migration (`css/style.css`, `js/app.js`)
 - Default theme is **`forest`** (`THEME_PREF_VERSION = 2` in `js/app.js`). If changing defaults in the future, bump `THEME_PREF_VERSION` carefully rather than breaking explicit user choices.
-- `.setting-group` uses a unified 2-column CSS Grid (`minmax(0, 1fr) min(75%, clamp(...))`) so all 4 segmented controls (`#mode-switcher`, `#difficulty-switcher`, `#human-color-switcher`, `#timer-switcher`) share exact left and right edges. Do **not** add per-ID `max-width` overrides (e.g., `#mode-switcher { max-width: ... }`).
+- Match settings (`#mode-switcher`, `#difficulty-switcher`, `#human-color-switcher`, `#timer-switcher`, `#toggle-zh-labels`, `#toggle-auto-flip`) live on a single compact pill row inside `.top-bar` alongside `#lang-switcher`, freeing `.right-panel` for the 3D Coach (plus slim standalone `#teach-options` in `teach` mode or `#lan-options` in `lan` mode). Keep `.top-bar` strictly single-row on both `1440×900` and `2560×1300` across all 6 languages, wrapping gracefully below `1240px`. Always reset `<select>.value` to current `state` before opening `#confirm-modal` so Cancel never leaves the dropdown desynced. Keep `.setting-group` and `.segmented` CSS intact for `#lan-modal`.
 - Player name inputs use `em`-based sizing (`calcInputWidthCss`) so resizing between laptop and 2K/4K screens never clips long names like `Teaching Bot (Friendly)` or `教学电脑（温和陪练）`.
 - Keep both **`1440×900`** (laptop) and **`2560×1300`** (2K desktop) free of horizontal overflow and free of vertical clipping (`#player-bar-bottom` must fit within viewport height while keeping the board as tall as possible).
 

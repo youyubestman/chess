@@ -170,8 +170,11 @@
     aiOptions: document.getElementById('ai-options'),
     difficultySwitcher: document.getElementById('difficulty-switcher'),
     humanColorSwitcher: document.getElementById('human-color-switcher'),
+    humanColorIcon: document.getElementById('human-color-icon'),
     timerSwitcher: document.getElementById('timer-switcher'),
+    timerSelectWrap: document.getElementById('timer-select-wrap'),
     toggleZhLabels: document.getElementById('toggle-zh-labels'),
+    zhLabelsWrap: document.getElementById('zh-labels-wrap'),
     toggleAutoFlip: document.getElementById('toggle-auto-flip'),
     autoFlipWrap: document.getElementById('auto-flip-wrap'),
 
@@ -1731,10 +1734,9 @@
 
     const isLan = state.mode === 'lan';
     dom.lanOptions.classList.toggle('hidden', !isLan);
-    dom.timerSwitcher.classList.toggle(
-      'disabled',
-      isLan && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected'
-    );
+    const timerLocked = isLan && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected';
+    dom.timerSwitcher.disabled = timerLocked;
+    if (dom.timerSelectWrap) dom.timerSelectWrap.classList.toggle('disabled', timerLocked);
     if (isLan) {
       const ready = lanIsReady();
       const busy = Boolean(state.lan.pendingOut || state.lan.pendingIn);
@@ -1746,7 +1748,7 @@
       dom.btnRestart.disabled = busy || (state.lan.phase === 'connected' && !ready);
     }
 
-    // Mode & settings visual sync
+    // Mode & settings visual sync (top bar dropdowns + toggle pills)
     const isBotMode = state.mode === 'ai' || state.mode === 'teach';
     const activeBotLevel = getActiveBotLevel();
     dom.aiOptions.classList.toggle('hidden', !isBotMode);
@@ -1754,26 +1756,25 @@
     dom.autoFlipWrap.classList.toggle('hidden', state.mode !== 'pvp');
     renderTeachStatus();
 
-    dom.modeSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mode === state.mode);
-    });
-    dom.difficultySwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.level === activeBotLevel);
-    });
-    dom.humanColorSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.color === state.humanColor);
-    });
-    dom.timerSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
-      const mins = Number(btn.dataset.minutes);
-      btn.classList.toggle('active', mins === state.timeMinutes);
+    dom.modeSwitcher.value = state.mode;
+    dom.difficultySwitcher.value = activeBotLevel;
+    dom.humanColorSwitcher.value = state.humanColor;
+    if (dom.humanColorIcon) {
+      dom.humanColorIcon.textContent = state.humanColor === 'b' ? '♚' : '♔';
+    }
+    Array.from(dom.timerSwitcher.options).forEach((opt) => {
+      const mins = Number(opt.value);
       if (mins > 0) {
-        btn.textContent = t('timerMin', { n: mins });
+        opt.textContent = t('timerMin', { n: mins });
       }
     });
+    dom.timerSwitcher.value = String(state.timeMinutes);
 
     if (dom.langSwitcher) dom.langSwitcher.value = state.lang;
     dom.toggleZhLabels.checked = state.showZhLabels;
     dom.toggleAutoFlip.checked = state.autoFlip;
+    if (dom.zhLabelsWrap) dom.zhLabelsWrap.classList.toggle('is-active', state.showZhLabels);
+    if (dom.autoFlipWrap) dom.autoFlipWrap.classList.toggle('is-active', state.autoFlip);
     document.body.classList.toggle('hide-zh-labels', !state.showZhLabels);
     document.body.dataset.theme = state.theme;
 
@@ -4122,11 +4123,10 @@
       if (e.target === dom.guideModal) dom.guideModal.classList.add('hidden');
     });
 
-    // Mode switch
-    dom.modeSwitcher.addEventListener('click', (e) => {
-      const btn = e.target.closest('.seg-btn');
-      if (!btn || btn.dataset.mode === state.mode) return;
-      const nextMode = btn.dataset.mode;
+    // Mode switch (top bar <select> with safe confirm-cancel rollback)
+    dom.modeSwitcher.addEventListener('change', () => {
+      const nextMode = dom.modeSwitcher.value;
+      if (!nextMode || nextMode === state.mode) return;
       const lanActive =
         state.mode === 'lan' && state.lan.phase !== 'idle' && state.lan.phase !== 'disconnected';
       const apply = () => {
@@ -4155,8 +4155,10 @@
         if (nextMode === 'lan') openLanModal();
       };
       if (lanActive) {
+        dom.modeSwitcher.value = state.mode;
         openConfirmModal(t('confirmLeaveLanTitle'), t('confirmLeaveLanMsg'), apply);
       } else if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
+        dom.modeSwitcher.value = state.mode;
         openConfirmModal(t('confirmSwitchModeTitle'), t('confirmSwitchModeMsg'), apply);
       } else {
         apply();
@@ -4164,11 +4166,9 @@
     });
 
     // AI & Teaching difficulty switch (4 levels: novice / easy / medium / hard)
-    dom.difficultySwitcher.addEventListener('click', (e) => {
-      const btn = e.target.closest('.seg-btn');
-      if (!btn || !VALID_BOT_LEVELS.includes(btn.dataset.level)) return;
-      const nextLevel = btn.dataset.level;
-      if (nextLevel === getActiveBotLevel()) return;
+    dom.difficultySwitcher.addEventListener('change', () => {
+      const nextLevel = dom.difficultySwitcher.value;
+      if (!VALID_BOT_LEVELS.includes(nextLevel) || nextLevel === getActiveBotLevel()) return;
       if (state.mode === 'teach') {
         state.teachLevel = nextLevel;
       } else {
@@ -4179,17 +4179,17 @@
       renderControls();
     });
 
-    // Human color in AI mode
-    dom.humanColorSwitcher.addEventListener('click', (e) => {
-      const btn = e.target.closest('.seg-btn');
-      if (!btn || btn.dataset.color === state.humanColor) return;
-      const nextColor = btn.dataset.color;
+    // Human color in AI & Teaching modes
+    dom.humanColorSwitcher.addEventListener('change', () => {
+      const nextColor = dom.humanColorSwitcher.value;
+      if ((nextColor !== 'w' && nextColor !== 'b') || nextColor === state.humanColor) return;
       const apply = () => {
         state.humanColor = nextColor;
         state.flipped = nextColor === 'b';
         startNewGame();
       };
       if (state.engine.history.length > 0 && !state.engine.getGameStatus().isOver) {
+        dom.humanColorSwitcher.value = state.humanColor;
         openConfirmModal(t('confirmSwitchColorTitle'), t('confirmSwitchColorMsg'), apply);
       } else {
         apply();
@@ -4197,11 +4197,9 @@
     });
 
     // Timer switch
-    dom.timerSwitcher.addEventListener('click', (e) => {
-      const btn = e.target.closest('.seg-btn');
-      if (!btn) return;
-      const mins = Number(btn.dataset.minutes);
-      if (mins === state.timeMinutes) return;
+    dom.timerSwitcher.addEventListener('change', () => {
+      const mins = Number(dom.timerSwitcher.value);
+      if (Number.isNaN(mins) || mins === state.timeMinutes) return;
 
       if (state.engine.history.length === 0) {
         resetClocks(mins);
@@ -4209,6 +4207,7 @@
         renderPlayerBars();
         renderControls();
       } else {
+        dom.timerSwitcher.value = String(state.timeMinutes);
         openConfirmModal(
           t('confirmTimerTitle'),
           t('confirmTimerMsg', { time: mins === 0 ? t('timerNone') : t('timerPerSide', { n: mins }) }),
