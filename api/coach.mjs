@@ -272,7 +272,7 @@ export async function POST(request) {
 
   const mode = VALID_MODES.has(body?.mode) ? body.mode : 'move';
   const lang = VALID_LANGS.has(body?.lang) ? body.lang : 'en';
-  const question = clampString(body?.question, 180);
+  const question = clampString(body?.question, 260);
 
   if (mode === 'ask' && !question) {
     return Response.json({ error: 'Missing question' }, { status: 400 });

@@ -207,6 +207,8 @@
     coachAskForm: document.getElementById('coach-ask-form'),
     btnCoachAiSettings: document.getElementById('btn-coach-ai-settings'),
     btnCoachMic: document.getElementById('btn-coach-mic'),
+    coachMicIcon: document.getElementById('coach-mic-icon'),
+    coachMicLabel: document.getElementById('coach-mic-label'),
     coachAskInput: document.getElementById('coach-ask-input'),
     btnCoachAsk: document.getElementById('btn-coach-ask'),
     aiSettingsModal: document.getElementById('ai-settings-modal'),
@@ -1846,15 +1848,18 @@
     dom.btnCoachMic.setAttribute('aria-pressed', recording ? 'true' : 'false');
 
     if (transcribing) {
-      dom.btnCoachMic.textContent = '⏳';
+      if (dom.coachMicIcon) dom.coachMicIcon.textContent = '⏳';
+      if (dom.coachMicLabel) dom.coachMicLabel.textContent = t('coachMicBtnBusy');
       dom.btnCoachMic.title = t('coachMicTranscribing');
       dom.btnCoachMic.setAttribute('aria-label', t('coachMicTranscribing'));
     } else if (recording) {
-      dom.btnCoachMic.textContent = '⏹️';
+      if (dom.coachMicIcon) dom.coachMicIcon.textContent = '⏹️';
+      if (dom.coachMicLabel) dom.coachMicLabel.textContent = t('coachMicBtnStop');
       dom.btnCoachMic.title = t('coachMicStopTitle');
       dom.btnCoachMic.setAttribute('aria-label', t('coachMicStopTitle'));
     } else {
-      dom.btnCoachMic.textContent = '🎤';
+      if (dom.coachMicIcon) dom.coachMicIcon.textContent = '🎤';
+      if (dom.coachMicLabel) dom.coachMicLabel.textContent = t('coachMicBtnLabel');
       dom.btnCoachMic.title = t('coachMicTitle');
       dom.btnCoachMic.setAttribute('aria-label', t('coachMicTitle'));
     }
@@ -1985,7 +1990,7 @@
       });
       if (resp.ok) {
         const data = await resp.json().catch(() => ({}));
-        return { ok: true, text: String(data?.text || '').trim().slice(0, 180) };
+        return { ok: true, text: String(data?.text || '').trim().slice(0, 240) };
       }
       if (resp.status === 401 || resp.status === 403) {
         return { ok: false, code: 'AUTH_ERROR' };
@@ -2038,11 +2043,27 @@
       if (!resp.ok || !data || data.ok === false) {
         return { ok: false, code: (data && data.code) || (resp.status === 401 ? 'AUTH_ERROR' : 'UPSTREAM_ERROR') };
       }
-      return { ok: true, text: String(data.text || '').trim().slice(0, 180) };
+      return { ok: true, text: String(data.text || '').trim().slice(0, 240) };
     } catch (_) {
       clearTimeout(timer);
       return { ok: false, code: 'NETWORK_ERROR' };
     }
+  }
+
+  function fillVoiceTranscriptIntoInput(text) {
+    if (!dom.coachAskInput) return;
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    const existing = dom.coachAskInput.value.trim();
+    const needsSpace = existing && !/[\u3040-\u30ff\u3400-\u9fff]$/.test(existing);
+    const merged = (existing ? `${existing}${needsSpace ? ' ' : ''}${clean}` : clean).slice(0, 240);
+    dom.coachAskInput.value = merged;
+    dom.coachAskInput.focus();
+    try {
+      dom.coachAskInput.selectionStart = merged.length;
+      dom.coachAskInput.selectionEnd = merged.length;
+    } catch (_) {}
+    dom.coachAskInput.scrollTop = dom.coachAskInput.scrollHeight;
   }
 
   function startBrowserSpeechFallback() {
@@ -2058,6 +2079,7 @@
     rec.continuous = false;
     rec.maxAlternatives = 1;
 
+    const baseText = dom.coachAskInput ? dom.coachAskInput.value.trim() : '';
     let finalTranscript = '';
     vi.cancelled = false;
     vi.active = true;
@@ -2073,8 +2095,12 @@
         if (ev.results[i].isFinal) finalTranscript += piece;
         else interim += piece;
       }
-      const shown = (finalTranscript + interim).trim();
-      if (dom.coachAskInput && shown) dom.coachAskInput.value = shown;
+      const spokenPart = (finalTranscript + interim).trim();
+      if (dom.coachAskInput && spokenPart) {
+        const needsSpace = baseText && !/[\u3040-\u30ff\u3400-\u9fff]$/.test(baseText);
+        dom.coachAskInput.value = (baseText ? `${baseText}${needsSpace ? ' ' : ''}${spokenPart}` : spokenPart).slice(0, 240);
+        dom.coachAskInput.scrollTop = dom.coachAskInput.scrollHeight;
+      }
     };
 
     rec.onerror = (ev) => {
@@ -2094,9 +2120,17 @@
       vi.mode = null;
       renderCoachCard(false, false);
       if (wasCancelled) return;
-      const spoken = (finalTranscript || (dom.coachAskInput ? dom.coachAskInput.value : '')).trim();
-      if (spoken) {
-        submitCoachQuestion(spoken);
+      const spoken = finalTranscript.trim();
+      const currentVal = dom.coachAskInput ? dom.coachAskInput.value.trim() : '';
+      if (spoken || (currentVal && currentVal !== baseText)) {
+        if (dom.coachAskInput) {
+          dom.coachAskInput.focus();
+          try {
+            dom.coachAskInput.selectionStart = dom.coachAskInput.value.length;
+            dom.coachAskInput.selectionEnd = dom.coachAskInput.value.length;
+          } catch (_) {}
+        }
+        showToast(t('coachMicReadyToSend'), 'ok');
       } else {
         showToast(t('coachMicEmpty'), 'warn');
       }
@@ -2206,8 +2240,8 @@
       renderCoachCard(false, false);
 
       if (res.ok && res.text) {
-        if (dom.coachAskInput) dom.coachAskInput.value = res.text;
-        submitCoachQuestion(res.text);
+        fillVoiceTranscriptIntoInput(res.text);
+        showToast(t('coachMicReadyToSend'), 'ok');
       } else if (res.ok && !res.text) {
         showToast(t('coachMicEmpty'), 'warn');
       } else if (res.code === 'NOT_CONFIGURED') {
@@ -5087,6 +5121,14 @@
 
     if (dom.coachAskForm) {
       dom.coachAskForm.addEventListener('submit', handleCoachAskSubmit);
+    }
+    if (dom.coachAskInput) {
+      dom.coachAskInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          handleCoachAskSubmit(e);
+        }
+      });
     }
     if (dom.btnCoachMic) {
       dom.btnCoachMic.addEventListener('click', toggleCoachVoiceInput);

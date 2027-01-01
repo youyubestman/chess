@@ -135,7 +135,7 @@ async function callOpenAITranscription(cfg, audioBytes, mime, ext, lang, model) 
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 180);
+    .slice(0, 240);
 
   return { text, model };
 }

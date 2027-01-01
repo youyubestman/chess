@@ -2217,8 +2217,16 @@ body.hide-zh-labels .piece-zh-tag {
 
 .coach-ask-form {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
+  gap: clamp(8px, 0.65vw, 12px);
+}
+
+.coach-ask-actions {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(7px, 0.55vw, 10px);
+  flex-shrink: 0;
+  min-width: clamp(96px, 6.8vw, 140px);
 }
 
 .coach-ai-settings-btn {
@@ -2250,20 +2258,27 @@ body.hide-zh-labels .piece-zh-tag {
   transform: scale(0.95);
 }
 
-/* AI 助教语音提问麦克风按钮 */
+/* AI 助教语音提问麦克风按钮（置于提问按钮下方，双倍大尺寸适老适童） */
 .coach-mic-btn {
-  flex-shrink: 0;
-  width: clamp(42px, 2.6vw, 54px);
-  height: clamp(42px, 2.6vw, 54px);
-  border-radius: 12px;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: clamp(54px, 3.5vw, 72px);
+  border-radius: 14px;
   border: 1.5px solid var(--border-soft);
-  background: var(--surface-muted);
+  background: linear-gradient(180deg, #ffffff 0%, #f5f0e8 100%);
   color: var(--text-main);
-  font-size: clamp(18px, 1.15vw, 25px);
-  display: grid;
-  place-items: center;
+  font-family: inherit;
+  font-size: clamp(19px, 1.24vw, 27px);
+  font-weight: 800;
+  padding: clamp(8px, 0.55vw, 12px) clamp(10px, 0.78vw, 16px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(5px, 0.35vw, 8px);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+  box-shadow: 0 2px 6px rgba(40, 28, 18, 0.06);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease, color 0.15s ease;
 }
 
 .coach-mic-btn:hover:not(:disabled) {
@@ -2404,21 +2419,24 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-ask-input {
   flex: 1;
   min-width: 0;
+  min-height: clamp(118px, 7.6vw, 156px);
+  resize: none;
   border: 1.5px solid var(--border-soft);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.94);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
   color: var(--text-main);
   font-family: inherit;
-  font-size: clamp(16.5px, 1.04vw, 23px);
+  font-size: clamp(17.5px, 1.12vw, 24px);
   font-weight: 700;
-  padding: clamp(9px, 0.6vw, 13px) clamp(11px, 0.78vw, 16px);
+  line-height: 1.5;
+  padding: clamp(10px, 0.72vw, 15px) clamp(12px, 0.85vw, 18px);
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .coach-ask-input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(47, 125, 77, 0.16);
+  box-shadow: 0 0 0 2.5px rgba(47, 125, 77, 0.16);
 }
 
 .coach-ask-input:disabled {
@@ -2426,17 +2444,23 @@ body.hide-zh-labels .piece-zh-tag {
 }
 
 .coach-ask-btn {
-  flex-shrink: 0;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: clamp(54px, 3.5vw, 72px);
   border: none;
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--accent);
   color: #fff;
   font-family: inherit;
-  font-size: clamp(16.5px, 1.04vw, 23px);
+  font-size: clamp(20px, 1.3vw, 28px);
   font-weight: 800;
-  padding: clamp(9px, 0.62vw, 13px) clamp(14px, 0.92vw, 20px);
+  padding: clamp(8px, 0.55vw, 12px) clamp(12px, 0.85vw, 18px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(47, 125, 77, 0.22);
   transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
 }
 

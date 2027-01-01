@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>亲子国际象棋 · 多语言对弈棋盘</title>
-  <link rel="stylesheet" href="css/style.css?v=20270102e">
+  <link rel="stylesheet" href="css/style.css?v=20270102f">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -471,9 +471,14 @@
               <button type="button" id="btn-coach-replay" class="coach-replay-btn" data-i18n-title="coachReplayTitle" data-i18n-aria="coachReplayTitle" title="再听一遍配音" aria-label="再听一遍配音">▶</button>
             </div>
             <form id="coach-ask-form" class="coach-ask-form hidden">
-              <button type="button" id="btn-coach-mic" class="coach-mic-btn" data-i18n-title="coachMicTitle" data-i18n-aria="coachMicTitle" title="点一下说话提问（支持 OpenAI 语音识别）" aria-label="点一下说话提问（支持 OpenAI 语音识别）">🎤</button>
-              <input type="text" id="coach-ask-input" class="coach-ask-input" maxlength="160" data-i18n-placeholder="coachAskPlaceholder" placeholder="问助教：下一步怎么走？哪里有危险？" autocomplete="off">
-              <button type="submit" id="btn-coach-ask" class="coach-ask-btn" data-i18n="coachAskBtn">提问</button>
+              <textarea id="coach-ask-input" class="coach-ask-input" rows="3" maxlength="240" data-i18n-placeholder="coachAskPlaceholder" placeholder="问助教：下一步怎么走？哪里有危险？" autocomplete="off"></textarea>
+              <div class="coach-ask-actions">
+                <button type="submit" id="btn-coach-ask" class="coach-ask-btn" data-i18n="coachAskBtn">提问</button>
+                <button type="button" id="btn-coach-mic" class="coach-mic-btn" data-i18n-title="coachMicTitle" data-i18n-aria="coachMicTitle" title="点一下说话，识别文字自动填入输入框" aria-label="点一下说话，识别文字自动填入输入框">
+                  <span id="coach-mic-icon" aria-hidden="true">🎤</span>
+                  <span id="coach-mic-label" data-i18n="coachMicBtnLabel">说话</span>
+                </button>
+              </div>
             </form>
           </div>
         </div>
@@ -786,7 +791,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270102e"></script>
+  <script src="js/i18n.js?v=20270102f"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270101l"></script>
@@ -795,6 +800,6 @@
   <script src="js/coach.js?v=20270101x"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270102d"></script>
+  <script src="js/app.js?v=20270102f"></script>
 </body>
 </html>
