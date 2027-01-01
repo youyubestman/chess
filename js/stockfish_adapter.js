@@ -10,16 +10,87 @@
   const WORKER_SCRIPT_URL = 'vendor/stockfish/stockfish-19-lite-single.js';
   const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
-  // 4 calibrated difficulty presets for both AI Practice & Teaching Mode (UCI_Elo: 1320..3190, Skill: 0..20)
-  // Note: novice & easy disable UCI_LimitStrength so kids can play smoothly below the 1320 Elo floor.
+  const ELO_MIN = 400;
+  const ELO_MAX = 3000;
+  const ELO_STEP = 50;
+  const SF_NATIVE_ELO_MIN = 1320;
+  const SF_NATIVE_ELO_MAX = 3190;
+
+  // Canonical 4 preset anchors mapped directly onto the continuous 400-3000 Elo scale
+  const PRESET_ELO = {
+    novice: 600,
+    teach: 600,
+    easy: 1000,
+    medium: 1600,
+    hard: 2400,
+  };
+
+  function clampElo(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return PRESET_ELO.medium;
+    return Math.max(ELO_MIN, Math.min(ELO_MAX, Math.round(n)));
+  }
+
+  function presetToElo(level) {
+    if (typeof level === 'number' && Number.isFinite(level)) return clampElo(level);
+    return PRESET_ELO[String(level || '').toLowerCase()] || PRESET_ELO.medium;
+  }
+
+  function eloToPreset(elo) {
+    const e = clampElo(elo);
+    if (e === PRESET_ELO.novice) return 'novice';
+    if (e === PRESET_ELO.easy) return 'easy';
+    if (e === PRESET_ELO.medium) return 'medium';
+    if (e === PRESET_ELO.hard) return 'hard';
+    return null;
+  }
+
+  function buildEloProfile(rawElo) {
+    const elo = clampElo(rawElo);
+
+    // Native Stockfish 19 calibrated strength limiting (1320..3000 Elo)
+    if (elo >= SF_NATIVE_ELO_MIN) {
+      const u = Math.max(0, Math.min(1, (elo - SF_NATIVE_ELO_MIN) / (ELO_MAX - SF_NATIVE_ELO_MIN)));
+      return {
+        limitStrength: true,
+        elo: Math.min(SF_NATIVE_ELO_MAX, elo),
+        skill: 20,
+        depth: Math.round(8 + u * 9), // 8 at 1320 -> 17 at 3000
+        movetime: Math.round(280 + u * 920), // 280ms -> 1200ms
+        multiPV: 1,
+        lowElo: null,
+      };
+    }
+
+    // Sub-1320 Elo calibration (400..1319 Elo) via shallow MultiPV + human-like temperature sampling
+    const t = Math.max(0, Math.min(1, (elo - ELO_MIN) / (SF_NATIVE_ELO_MIN - ELO_MIN)));
+    const multiPV = elo < 800 ? 6 : elo < 1100 ? 4 : 3;
+    const tempCp = Math.round(255 * Math.pow(1 - t, 1.45) + 18); // ~273cp at 400 -> ~20cp near 1300
+    const casualSlipChance = elo < 950 ? Number((0.28 * Math.pow(1 - (elo - ELO_MIN) / 550, 1.4)).toFixed(3)) : 0;
+    return {
+      limitStrength: false,
+      elo: SF_NATIVE_ELO_MIN,
+      skill: Math.round(t * 4), // 0..4
+      depth: Math.round(2 + t * 4), // 2..6
+      movetime: Math.round(95 + t * 185), // 95ms..280ms
+      multiPV,
+      lowElo: {
+        targetElo: elo,
+        tempCp,
+        casualSlipChance,
+      },
+    };
+  }
+
+  // Named profiles (used by presets, Hint, and AI Coach MultiPV analysis)
   const LEVEL_PROFILES = {
-    novice: { limitStrength: false, elo: 1320, skill: 0, depth: 2, movetime: 110, multiPV: 1 },
-    teach: { limitStrength: false, elo: 1320, skill: 0, depth: 2, movetime: 110, multiPV: 1 },
-    easy: { limitStrength: false, elo: 1320, skill: 2, depth: 5, movetime: 200, multiPV: 1 },
-    medium: { limitStrength: true, elo: 1600, skill: 10, depth: 10, movetime: 450, multiPV: 1 },
-    hard: { limitStrength: true, elo: 2450, skill: 20, depth: 15, movetime: 950, multiPV: 1 },
-    hint: { limitStrength: false, elo: 3190, skill: 20, depth: 12, movetime: 520, multiPV: 3 },
-    analyze: { limitStrength: false, elo: 3190, skill: 20, depth: 11, movetime: 380, multiPV: 3 },
+    novice: buildEloProfile(PRESET_ELO.novice),
+    teach: buildEloProfile(PRESET_ELO.teach),
+    easy: buildEloProfile(PRESET_ELO.easy),
+    medium: buildEloProfile(PRESET_ELO.medium),
+    hard: buildEloProfile(PRESET_ELO.hard),
+    hint: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 12, movetime: 520, multiPV: 3, lowElo: null },
+    analyze: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 11, movetime: 380, multiPV: 3, lowElo: null },
   };
 
   let worker = null;
@@ -178,11 +249,15 @@
     const cfgSig = `${p.limitStrength ? 1 : 0}|${p.elo}|${p.skill}|${p.multiPV}`;
     if (cfgSig !== lastConfigSig) {
       send(`setoption name MultiPV value ${p.multiPV}`);
-      send(`setoption name UCI_LimitStrength value ${p.limitStrength ? 'true' : 'false'}`);
       if (p.limitStrength) {
+        // Set Skill Level to 20 first so UCI_LimitStrength + UCI_Elo governs strength cleanly
+        send('setoption name Skill Level value 20');
+        send('setoption name UCI_LimitStrength value true');
         send(`setoption name UCI_Elo value ${p.elo}`);
+      } else {
+        send('setoption name UCI_LimitStrength value false');
+        send(`setoption name Skill Level value ${p.skill}`);
       }
-      send(`setoption name Skill Level value ${p.skill}`);
       lastConfigSig = cfgSig;
     }
 
@@ -321,13 +396,23 @@
     }
   }
 
-  function runSearch(engine, profileName, customProfile) {
+  function resolveSearchProfile(levelOrElo, customProfile) {
+    let base;
+    if (typeof levelOrElo === 'number' && Number.isFinite(levelOrElo)) {
+      base = buildEloProfile(levelOrElo);
+    } else if (typeof levelOrElo === 'string' && LEVEL_PROFILES[levelOrElo]) {
+      base = LEVEL_PROFILES[levelOrElo];
+    } else if (typeof levelOrElo === 'string' && /^\d+$/.test(levelOrElo.trim())) {
+      base = buildEloProfile(Number(levelOrElo));
+    } else {
+      base = LEVEL_PROFILES.medium;
+    }
+    return Object.assign({}, base, customProfile || {});
+  }
+
+  function runSearch(engine, levelOrElo, customProfile) {
     if (!engine) return Promise.resolve(null);
-    const profile = Object.assign(
-      {},
-      LEVEL_PROFILES[profileName] || LEVEL_PROFILES.medium,
-      customProfile || {}
-    );
+    const profile = resolveSearchProfile(levelOrElo, customProfile);
     const positionCmd = buildPositionCommand(engine);
 
     return init().then((ok) => {
@@ -348,7 +433,69 @@
     });
   }
 
-  async function findBestMove(engine, level) {
+  function lineScoreCp(line) {
+    if (!line) return 0;
+    if (line.scoreType === 'mate') {
+      return line.scoreValue > 0 ? 10000 - line.scoreValue * 10 : -10000 - line.scoreValue * 10;
+    }
+    return Number(line.scoreValue) || 0;
+  }
+
+  function pickMoveForLowElo(engine, res, lowEloCfg) {
+    const lines = Array.isArray(res.lines) ? res.lines : [];
+    const candidates = [];
+    for (let i = 0; i < lines.length; i++) {
+      const legal = uciToLegalMove(engine, lines[i].moveUci);
+      if (legal) {
+        candidates.push({
+          move: legal,
+          uci: lines[i].moveUci,
+          line: lines[i],
+          cp: lineScoreCp(lines[i]),
+        });
+      }
+    }
+    if (candidates.length === 0) return null;
+
+    // Even very low Elo usually spots an immediate mate-in-1 when Elo >= 550
+    if (candidates[0].line.scoreType === 'mate' && candidates[0].line.scoreValue === 1 && lowEloCfg.targetElo >= 550) {
+      return candidates[0];
+    }
+
+    // Occasional casual slip at novice Elo (400..900) so young kids can capture & attack
+    if (lowEloCfg.casualSlipChance > 0 && Math.random() < lowEloCfg.casualSlipChance) {
+      const legalAll = engine.getAllLegalMoves(engine.turn);
+      if (legalAll.length > 1) {
+        const nonTop = candidates.length > 1 ? candidates.slice(1) : [];
+        if (nonTop.length > 0 && Math.random() < 0.72) {
+          return nonTop[Math.floor(Math.random() * nonTop.length)];
+        }
+        const randMove = legalAll[Math.floor(Math.random() * legalAll.length)];
+        return { move: randMove, uci: moveRecordToUCI(randMove), line: candidates[0].line, cp: candidates[0].cp };
+      }
+    }
+
+    // Softmax temperature sampling over top MultiPV candidates
+    const bestCp = candidates[0].cp;
+    const temp = Math.max(15, lowEloCfg.tempCp || 80);
+    const weights = candidates.map((c) => {
+      const diff = Math.min(0, c.cp - bestCp);
+      // Avoid throwing away a forced checkmate loss unless very low Elo
+      if (c.line.scoreType === 'mate' && c.line.scoreValue < 0 && lowEloCfg.targetElo >= 750) {
+        return 0.01;
+      }
+      return Math.exp(Math.max(-12, diff / temp));
+    });
+    const total = weights.reduce((a, b) => a + b, 0);
+    let r = Math.random() * total;
+    for (let i = 0; i < candidates.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return candidates[i];
+    }
+    return candidates[0];
+  }
+
+  async function findBestMove(engine, levelOrElo) {
     if (!engine) return null;
     const moves = engine.getAllLegalMoves(engine.turn);
     if (moves.length === 0) return null;
@@ -366,8 +513,23 @@
       if (!ready) return null;
     }
 
-    const res = await runSearch(engine, level || 'medium');
+    const profile = resolveSearchProfile(levelOrElo || 'medium');
+    const res = await runSearch(engine, levelOrElo || 'medium');
     if (!res || !res.bestmove) return null;
+
+    if (profile.lowElo && res.lines && res.lines.length > 1) {
+      const picked = pickMoveForLowElo(engine, res, profile.lowElo);
+      if (picked && picked.move) {
+        return {
+          move: picked.move,
+          uci: picked.uci,
+          scoreType: picked.line ? picked.line.scoreType : 'cp',
+          scoreValue: picked.line ? picked.line.scoreValue : 0,
+          depth: picked.line ? picked.line.depth : 0,
+          engineName: 'Stockfish 19',
+        };
+      }
+    }
 
     const legalMove = uciToLegalMove(engine, res.bestmove);
     if (!legalMove) return null;
@@ -478,6 +640,14 @@
     uciToLegalMove,
     buildPositionCommand,
     parseInfoLine,
+    ELO_MIN,
+    ELO_MAX,
+    ELO_STEP,
+    PRESET_ELO,
+    clampElo,
+    presetToElo,
+    eloToPreset,
+    buildEloProfile,
     LEVEL_PROFILES,
   };
 

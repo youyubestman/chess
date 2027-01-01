@@ -18,7 +18,32 @@
     hard: 'levelFullHard',
   };
 
+  const SHORT_LEVEL_KEYS = {
+    novice: 'levelNovice',
+    easy: 'levelEasy',
+    medium: 'levelMedium',
+    hard: 'levelHard',
+  };
+
   const VALID_BOT_LEVELS = ['novice', 'easy', 'medium', 'hard'];
+  const ELO_MIN = 400;
+  const ELO_MAX = 3000;
+  const ELO_STEP = 50;
+  const PRESET_ELO = {
+    novice: 600,
+    easy: 1000,
+    medium: 1600,
+    hard: 2400,
+  };
+
+  const SPEECH_LOCALE_MAP = {
+    zh: 'zh-CN',
+    ja: 'ja-JP',
+    en: 'en-US',
+    fr: 'fr-FR',
+    de: 'de-DE',
+    es: 'es-ES',
+  };
 
   const QUICK_PROMPT_KEYS = {
     next: 'coachQuickNextPrompt',
@@ -27,13 +52,34 @@
     plan: 'coachQuickPlanPrompt',
   };
 
+  function clampElo(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return PRESET_ELO.medium;
+    return Math.max(ELO_MIN, Math.min(ELO_MAX, Math.round(n)));
+  }
+
+  function presetToElo(level) {
+    return PRESET_ELO[String(level || '').toLowerCase()] || PRESET_ELO.medium;
+  }
+
+  function eloToPreset(elo) {
+    const e = clampElo(elo);
+    if (e === PRESET_ELO.novice) return 'novice';
+    if (e === PRESET_ELO.easy) return 'easy';
+    if (e === PRESET_ELO.medium) return 'medium';
+    if (e === PRESET_ELO.hard) return 'hard';
+    return null;
+  }
+
   const state = {
     engine: new ChessEngine(),
     lang: ChessI18n.detectBrowserLang(),
     langUserChosen: false,
     mode: 'pvp', // 'pvp' | 'ai' | 'teach' | 'lan'
-    aiLevel: 'medium', // 'novice' | 'easy' | 'medium' | 'hard'
-    teachLevel: 'novice', // 'novice' | 'easy' | 'medium' | 'hard'
+    aiLevel: 'medium', // kept synced with aiElo for backward compat
+    teachLevel: 'novice', // kept synced with teachElo for backward compat
+    aiElo: 1600, // 400..3000 Elo
+    teachElo: 600, // 400..3000 Elo
     humanColor: 'w', // used in 'ai' and 'teach' modes
     flipped: false,
     autoFlip: false,
@@ -53,6 +99,20 @@
     coachAiSeq: 0,
     coachToken: 0,
     coachPokeCount: 0,
+    voiceInput: {
+      active: false,
+      transcribing: false,
+      mode: null, // 'media' | 'speech'
+      recorder: null,
+      stream: null,
+      chunks: [],
+      mimeType: '',
+      recognition: null,
+      startedAt: 0,
+      timerId: null,
+      autoStopId: null,
+      cancelled: false,
+    },
     soundEnabled: true,
     theme: 'forest',
     playerNames: { w: '', b: '' },
@@ -146,6 +206,7 @@
     coachComment: document.getElementById('coach-comment'),
     coachAskForm: document.getElementById('coach-ask-form'),
     btnCoachAiSettings: document.getElementById('btn-coach-ai-settings'),
+    btnCoachMic: document.getElementById('btn-coach-mic'),
     coachAskInput: document.getElementById('coach-ask-input'),
     btnCoachAsk: document.getElementById('btn-coach-ask'),
     aiSettingsModal: document.getElementById('ai-settings-modal'),
@@ -168,7 +229,17 @@
     teachOptions: document.getElementById('teach-options'),
     teachStatusLine: document.getElementById('teach-status-line'),
     aiOptions: document.getElementById('ai-options'),
-    difficultySwitcher: document.getElementById('difficulty-switcher'),
+    difficultyPickerWrap: document.getElementById('difficulty-picker-wrap'),
+    btnDifficultyPicker: document.getElementById('btn-difficulty-picker'),
+    difficultyPickerLabel: document.getElementById('difficulty-picker-label'),
+    difficultyPopover: document.getElementById('difficulty-popover'),
+    difficultyPresets: document.getElementById('difficulty-presets'),
+    eloTierBadge: document.getElementById('elo-tier-badge'),
+    btnEloDown: document.getElementById('btn-elo-down'),
+    btnEloUp: document.getElementById('btn-elo-up'),
+    eloNumberInput: document.getElementById('elo-number-input'),
+    eloSlider: document.getElementById('elo-slider'),
+    eloDescLine: document.getElementById('elo-desc-line'),
     humanColorSwitcher: document.getElementById('human-color-switcher'),
     humanColorIcon: document.getElementById('human-color-icon'),
     timerSwitcher: document.getElementById('timer-switcher'),
@@ -396,6 +467,8 @@
           mode: state.mode,
           aiLevel: state.aiLevel,
           teachLevel: state.teachLevel,
+          aiElo: state.aiElo,
+          teachElo: state.teachElo,
           humanColor: state.humanColor,
           flipped: state.flipped,
           timeMinutes: state.timeMinutes,
@@ -415,6 +488,16 @@
       if (data.mode === 'pvp' || data.mode === 'ai' || data.mode === 'teach') state.mode = data.mode;
       if (VALID_BOT_LEVELS.includes(data.aiLevel)) state.aiLevel = data.aiLevel;
       if (VALID_BOT_LEVELS.includes(data.teachLevel)) state.teachLevel = data.teachLevel;
+      if (Number.isFinite(Number(data.aiElo))) {
+        state.aiElo = clampElo(data.aiElo);
+      } else if (VALID_BOT_LEVELS.includes(data.aiLevel)) {
+        state.aiElo = presetToElo(data.aiLevel);
+      }
+      if (Number.isFinite(Number(data.teachElo))) {
+        state.teachElo = clampElo(data.teachElo);
+      } else if (VALID_BOT_LEVELS.includes(data.teachLevel)) {
+        state.teachElo = presetToElo(data.teachLevel);
+      }
       if (data.humanColor === 'w' || data.humanColor === 'b') state.humanColor = data.humanColor;
       if (typeof data.flipped === 'boolean') state.flipped = data.flipped;
       if ([0, 10, 15, 30].includes(data.timeMinutes)) state.timeMinutes = data.timeMinutes;
@@ -448,8 +531,43 @@
   // =========================================================
   // 辅助工具
   // =========================================================
-  function getActiveBotLevel() {
-    return state.mode === 'teach' ? state.teachLevel : state.aiLevel;
+  function getActiveBotElo() {
+    return clampElo(state.mode === 'teach' ? state.teachElo : state.aiElo);
+  }
+
+  function getEloTierInfo(rawElo) {
+    const elo = clampElo(rawElo);
+    const preset = eloToPreset(elo);
+    if (elo < 800) return { elo, preset, tierKey: 'eloTierNovice', descKey: 'eloDescNovice', approxLevel: 'novice' };
+    if (elo < 1200) return { elo, preset, tierKey: 'eloTierEasy', descKey: 'eloDescEasy', approxLevel: 'easy' };
+    if (elo < 1500) return { elo, preset, tierKey: 'eloTierClub', descKey: 'eloDescClub', approxLevel: 'medium' };
+    if (elo < 1900) return { elo, preset, tierKey: 'eloTierAdvanced', descKey: 'eloDescAdvanced', approxLevel: 'medium' };
+    if (elo < 2500) return { elo, preset, tierKey: 'eloTierMaster', descKey: 'eloDescMaster', approxLevel: 'hard' };
+    return { elo, preset, tierKey: 'eloTierGrandmaster', descKey: 'eloDescGrandmaster', approxLevel: 'hard' };
+  }
+
+  function setActiveBotElo(rawElo) {
+    const elo = clampElo(rawElo);
+    const info = getEloTierInfo(elo);
+    const level = info.preset || info.approxLevel;
+    if (state.mode === 'teach') {
+      state.teachElo = elo;
+      state.teachLevel = level;
+    } else {
+      state.aiElo = elo;
+      state.aiLevel = level;
+    }
+    saveGameState();
+    renderPlayerBars();
+    renderControls();
+  }
+
+  function formatBotLevelBadge(rawElo) {
+    const info = getEloTierInfo(rawElo);
+    if (info.preset && SHORT_LEVEL_KEYS[info.preset]) {
+      return `${t(SHORT_LEVEL_KEYS[info.preset])} · ${info.elo} Elo`;
+    }
+    return `${info.elo} Elo`;
   }
 
   function getDisplayName(color) {
@@ -460,10 +578,10 @@
       return state.lan.phase === 'connected' ? side : t('waitingOpponent');
     }
     if (state.mode === 'teach' && color !== state.humanColor) {
-      return t('teachDisplayName', { level: t(LEVEL_KEYS[state.teachLevel] || LEVEL_KEYS.novice) });
+      return t('teachDisplayName', { level: formatBotLevelBadge(state.teachElo) });
     }
     if (state.mode === 'ai' && color !== state.humanColor) {
-      return t('aiDisplayName', { level: t(LEVEL_KEYS[state.aiLevel] || LEVEL_KEYS.medium) });
+      return t('aiDisplayName', { level: formatBotLevelBadge(state.aiElo) });
     }
     return state.playerNames[color] || side;
   }
@@ -1443,14 +1561,16 @@
     }
     renderCoachVoiceButton();
     renderCoachAiBadge();
+    renderCoachMicButton();
     if (dom.coachSpeechBubble) {
       dom.coachSpeechBubble.classList.toggle('is-thinking', state.coachEnabled && state.coachAiThinking);
     }
-    if (dom.coachAskInput) dom.coachAskInput.disabled = state.coachAiThinking;
-    if (dom.btnCoachAsk) dom.btnCoachAsk.disabled = state.coachAiThinking;
+    const inputBusy = state.coachAiThinking || state.voiceInput.transcribing;
+    if (dom.coachAskInput) dom.coachAskInput.disabled = inputBusy || state.voiceInput.active;
+    if (dom.btnCoachAsk) dom.btnCoachAsk.disabled = inputBusy || state.voiceInput.active;
     if (dom.coachQuickPrompts) {
       dom.coachQuickPrompts.querySelectorAll('.coach-quick-btn').forEach((btn) => {
-        btn.disabled = state.coachAiThinking;
+        btn.disabled = inputBusy || state.voiceInput.active;
       });
     }
     if (coach3D) coach3D.setVoiceEnabled(state.coachEnabled && state.coachVoiceEnabled);
@@ -1513,6 +1633,7 @@
   }
 
   function clearCoachEval() {
+    cancelCoachVoiceRecording();
     state.coachToken++;
     state.coachAiSeq++;
     state.coachEval = null;
@@ -1691,6 +1812,450 @@
     submitCoachQuestion(dom.coachAskInput.value);
   }
 
+  // =========================================================
+  // AI 助教语音输入（OpenAI Speech-to-Text 优先 + 浏览器语音兜底）
+  // =========================================================
+  function renderCoachMicButton() {
+    if (!dom.btnCoachMic) return;
+    const vi = state.voiceInput;
+    const recording = Boolean(vi.active);
+    const transcribing = Boolean(vi.transcribing);
+    const disabled = !state.coachEnabled || !isAiCoachAllowedInCurrentMode() || state.coachAiThinking || transcribing;
+
+    dom.btnCoachMic.classList.toggle('is-recording', recording);
+    dom.btnCoachMic.classList.toggle('is-busy', transcribing);
+    dom.btnCoachMic.disabled = disabled && !recording;
+    dom.btnCoachMic.setAttribute('aria-pressed', recording ? 'true' : 'false');
+
+    if (transcribing) {
+      dom.btnCoachMic.textContent = '⏳';
+      dom.btnCoachMic.title = t('coachMicTranscribing');
+      dom.btnCoachMic.setAttribute('aria-label', t('coachMicTranscribing'));
+    } else if (recording) {
+      dom.btnCoachMic.textContent = '⏹️';
+      dom.btnCoachMic.title = t('coachMicStopTitle');
+      dom.btnCoachMic.setAttribute('aria-label', t('coachMicStopTitle'));
+    } else {
+      dom.btnCoachMic.textContent = '🎤';
+      dom.btnCoachMic.title = t('coachMicTitle');
+      dom.btnCoachMic.setAttribute('aria-label', t('coachMicTitle'));
+    }
+
+    if (dom.coachAskInput) {
+      if (transcribing) {
+        dom.coachAskInput.placeholder = t('coachMicTranscribing');
+      } else if (recording) {
+        const sec = Math.max(1, Math.floor((Date.now() - vi.startedAt) / 1000) + 1);
+        dom.coachAskInput.placeholder =
+          vi.mode === 'speech' ? t('coachMicFallbackTip') : t('coachMicListening', { sec });
+      } else {
+        dom.coachAskInput.placeholder = t('coachAskPlaceholder');
+      }
+    }
+  }
+
+  function cleanupVoiceTimersAndStream() {
+    const vi = state.voiceInput;
+    if (vi.timerId) {
+      clearInterval(vi.timerId);
+      vi.timerId = null;
+    }
+    if (vi.autoStopId) {
+      clearTimeout(vi.autoStopId);
+      vi.autoStopId = null;
+    }
+    if (vi.stream) {
+      try {
+        vi.stream.getTracks().forEach((tr) => tr.stop());
+      } catch (_) {}
+      vi.stream = null;
+    }
+  }
+
+  function cancelCoachVoiceRecording() {
+    const vi = state.voiceInput;
+    if (!vi.active && !vi.recorder && !vi.recognition && !vi.stream) return;
+    vi.cancelled = true;
+    vi.active = false;
+    vi.transcribing = false;
+    if (vi.recorder) {
+      try {
+        if (vi.recorder.state !== 'inactive') vi.recorder.stop();
+      } catch (_) {}
+      vi.recorder = null;
+    }
+    if (vi.recognition) {
+      try {
+        vi.recognition.abort();
+      } catch (_) {}
+      vi.recognition = null;
+    }
+    cleanupVoiceTimersAndStream();
+    vi.mode = null;
+    vi.chunks = [];
+    renderCoachCard(false, false);
+  }
+
+  function stopCoachVoiceRecording() {
+    const vi = state.voiceInput;
+    if (!vi.active) return;
+    vi.active = false;
+    if (vi.timerId) {
+      clearInterval(vi.timerId);
+      vi.timerId = null;
+    }
+    if (vi.autoStopId) {
+      clearTimeout(vi.autoStopId);
+      vi.autoStopId = null;
+    }
+    if (vi.mode === 'media' && vi.recorder) {
+      try {
+        if (vi.recorder.state !== 'inactive') {
+          vi.recorder.stop();
+          return;
+        }
+      } catch (_) {}
+      cleanupVoiceTimersAndStream();
+      vi.recorder = null;
+      vi.mode = null;
+      renderCoachCard(false, false);
+    } else if (vi.mode === 'speech' && vi.recognition) {
+      try {
+        vi.recognition.stop();
+      } catch (_) {
+        vi.recognition = null;
+        vi.mode = null;
+        renderCoachCard(false, false);
+      }
+    }
+  }
+
+  function pickPreferredAudioMime() {
+    if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+      return '';
+    }
+    const candidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+      'audio/ogg;codecs=opus',
+      'audio/ogg',
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  async function directOpenAISTTFallback(blob, cfg) {
+    const baseUrl = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const mime = (blob.type || 'audio/webm').split(';')[0] || 'audio/webm';
+    const ext = mime.includes('mp4') ? 'mp4' : mime.includes('ogg') ? 'ogg' : 'webm';
+    const models = ['gpt-4o-mini-transcribe', 'whisper-1'];
+
+    for (let i = 0; i < models.length; i++) {
+      const form = new FormData();
+      form.append('file', blob, `question.${ext}`);
+      form.append('model', models[i]);
+      form.append('language', state.lang);
+      const resp = await fetch(`${baseUrl}/audio/transcriptions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cfg.apiKey}` },
+        body: form,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        return { ok: true, text: String(data?.text || '').trim().slice(0, 180) };
+      }
+      if (resp.status === 401 || resp.status === 403) {
+        return { ok: false, code: 'AUTH_ERROR' };
+      }
+      if (i === 0 && (resp.status === 400 || resp.status === 404)) {
+        continue;
+      }
+      return { ok: false, code: 'UPSTREAM_ERROR' };
+    }
+    return { ok: false, code: 'UPSTREAM_ERROR' };
+  }
+
+  async function transcribeCoachAudio(blob) {
+    if (!canUseCoachEndpoint()) return { ok: false, code: 'OFFLINE' };
+    const localCfg = state.coachAiLocal;
+    const headers = {
+      'Content-Type': (blob.type || 'audio/webm').split(';')[0] || 'audio/webm',
+      'X-Coach-Lang': state.lang,
+    };
+    if (localCfg && localCfg.apiKey) {
+      headers['X-OpenAI-Api-Key'] = localCfg.apiKey;
+      if (localCfg.baseUrl) headers['X-OpenAI-Base-Url'] = localCfg.baseUrl;
+    }
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+    }, 18000);
+
+    try {
+      const resp = await fetch('/api/stt', {
+        method: 'POST',
+        headers,
+        body: blob,
+        signal: controller ? controller.signal : undefined,
+      });
+
+      if (resp.status === 404 && localCfg && localCfg.apiKey) {
+        clearTimeout(timer);
+        return await directOpenAISTTFallback(blob, localCfg);
+      }
+
+      clearTimeout(timer);
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 503 && data && data.code === 'NOT_CONFIGURED') {
+        state.coachAiServerEnabled = false;
+        refreshCoachAiAvailability();
+        return { ok: false, code: 'NOT_CONFIGURED' };
+      }
+      if (!resp.ok || !data || data.ok === false) {
+        return { ok: false, code: (data && data.code) || (resp.status === 401 ? 'AUTH_ERROR' : 'UPSTREAM_ERROR') };
+      }
+      return { ok: true, text: String(data.text || '').trim().slice(0, 180) };
+    } catch (_) {
+      clearTimeout(timer);
+      return { ok: false, code: 'NETWORK_ERROR' };
+    }
+  }
+
+  function startBrowserSpeechFallback() {
+    const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
+    if (!SR) {
+      showToast(t('coachMicUnsupported'), 'warn');
+      return;
+    }
+    const vi = state.voiceInput;
+    const rec = new SR();
+    rec.lang = SPEECH_LOCALE_MAP[state.lang] || 'en-US';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+
+    let finalTranscript = '';
+    vi.cancelled = false;
+    vi.active = true;
+    vi.mode = 'speech';
+    vi.recognition = rec;
+    vi.startedAt = Date.now();
+    renderCoachCard(false, false);
+
+    rec.onresult = (ev) => {
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const piece = ev.results[i][0] ? ev.results[i][0].transcript : '';
+        if (ev.results[i].isFinal) finalTranscript += piece;
+        else interim += piece;
+      }
+      const shown = (finalTranscript + interim).trim();
+      if (dom.coachAskInput && shown) dom.coachAskInput.value = shown;
+    };
+
+    rec.onerror = (ev) => {
+      if (vi.cancelled) return;
+      const errCode = ev && ev.error;
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+        showToast(t('coachMicDenied'), 'warn');
+      } else if (errCode !== 'no-speech' && errCode !== 'aborted') {
+        showToast(t('coachMicError'), 'warn');
+      }
+    };
+
+    rec.onend = () => {
+      const wasCancelled = vi.cancelled;
+      vi.active = false;
+      vi.recognition = null;
+      vi.mode = null;
+      renderCoachCard(false, false);
+      if (wasCancelled) return;
+      const spoken = (finalTranscript || (dom.coachAskInput ? dom.coachAskInput.value : '')).trim();
+      if (spoken) {
+        submitCoachQuestion(spoken);
+      } else {
+        showToast(t('coachMicEmpty'), 'warn');
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (_) {
+      vi.active = false;
+      vi.recognition = null;
+      vi.mode = null;
+      renderCoachCard(false, false);
+      showToast(t('coachMicError'), 'warn');
+    }
+  }
+
+  async function startOpenAIVoiceRecording() {
+    const vi = state.voiceInput;
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      startBrowserSpeechFallback();
+      return;
+    }
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch (err) {
+      const name = err && err.name;
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        showToast(t('coachMicDenied'), 'warn');
+      } else {
+        showToast(t('coachMicUnsupported'), 'warn');
+      }
+      return;
+    }
+
+    const mimeType = pickPreferredAudioMime();
+    let recorder;
+    try {
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    } catch (_) {
+      try {
+        recorder = new MediaRecorder(stream);
+      } catch (e2) {
+        stream.getTracks().forEach((tr) => tr.stop());
+        startBrowserSpeechFallback();
+        return;
+      }
+    }
+
+    vi.cancelled = false;
+    vi.active = true;
+    vi.transcribing = false;
+    vi.mode = 'media';
+    vi.stream = stream;
+    vi.recorder = recorder;
+    vi.chunks = [];
+    vi.mimeType = recorder.mimeType || mimeType || 'audio/webm';
+    vi.startedAt = Date.now();
+
+    recorder.ondataavailable = (ev) => {
+      if (ev && ev.data && ev.data.size > 0) {
+        vi.chunks.push(ev.data);
+      }
+    };
+
+    recorder.onstop = async () => {
+      const wasCancelled = vi.cancelled;
+      const chunks = vi.chunks.slice();
+      const recordedMime = vi.mimeType || 'audio/webm';
+      cleanupVoiceTimersAndStream();
+      vi.active = false;
+      vi.recorder = null;
+      vi.mode = null;
+      vi.chunks = [];
+
+      if (wasCancelled) {
+        vi.transcribing = false;
+        renderCoachCard(false, false);
+        return;
+      }
+
+      const blob = new Blob(chunks, { type: recordedMime });
+      if (!blob || blob.size < 400) {
+        vi.transcribing = false;
+        renderCoachCard(false, false);
+        showToast(t('coachMicEmpty'), 'warn');
+        return;
+      }
+
+      vi.transcribing = true;
+      renderCoachCard(false, false);
+
+      const res = await transcribeCoachAudio(blob);
+      vi.transcribing = false;
+      renderCoachCard(false, false);
+
+      if (res.ok && res.text) {
+        if (dom.coachAskInput) dom.coachAskInput.value = res.text;
+        submitCoachQuestion(res.text);
+      } else if (res.ok && !res.text) {
+        showToast(t('coachMicEmpty'), 'warn');
+      } else if (res.code === 'NOT_CONFIGURED') {
+        state.coachCustomReply = {
+          text: t('coachAskNeedKey'),
+          tier: 'inaccuracy',
+          badgeText: t('coachBadge_aiAnswer'),
+          interrupt: false,
+        };
+        renderCoachCard(true, false);
+        openAiSettingsModal();
+      } else if (res.code === 'AUTH_ERROR') {
+        showToast(t('aiErrAuth'), 'warn');
+      } else {
+        showToast(t('coachMicError'), 'warn');
+      }
+    };
+
+    try {
+      recorder.start(250);
+    } catch (_) {
+      cancelCoachVoiceRecording();
+      showToast(t('coachMicError'), 'warn');
+      return;
+    }
+
+    vi.timerId = setInterval(() => {
+      if (vi.active) renderCoachMicButton();
+    }, 500);
+
+    // Safety cap at 20 seconds so kids never leave recording running endlessly
+    vi.autoStopId = setTimeout(() => {
+      if (vi.active) stopCoachVoiceRecording();
+    }, 20000);
+
+    renderCoachCard(false, false);
+  }
+
+  function toggleCoachVoiceInput() {
+    if (!isAiCoachAllowedInCurrentMode() || !state.coachEnabled) return;
+    const vi = state.voiceInput;
+    if (vi.transcribing || state.coachAiThinking) return;
+
+    if (vi.active) {
+      stopCoachVoiceRecording();
+      return;
+    }
+
+    // Stop 3D Princess audio immediately so mic doesn't pick up coach voice
+    stopCoachSpeech();
+
+    if (state.coachAiStatus !== 'enabled') {
+      state.coachCustomReply = {
+        text: t('coachAskNeedKey'),
+        tier: 'inaccuracy',
+        badgeText: t('coachBadge_aiAnswer'),
+        interrupt: false,
+      };
+      renderCoachCard(true, false);
+      openAiSettingsModal();
+      return;
+    }
+
+    startOpenAIVoiceRecording();
+  }
+
   function renderTeachStatus() {
     if (!dom.teachStatusLine) return;
     if (state.mode !== 'teach') return;
@@ -1748,16 +2313,16 @@
       dom.btnRestart.disabled = busy || (state.lan.phase === 'connected' && !ready);
     }
 
-    // Mode & settings visual sync (top bar dropdowns + toggle pills)
+    // Mode & settings visual sync (top bar dropdowns + Elo picker + toggle pills)
     const isBotMode = state.mode === 'ai' || state.mode === 'teach';
-    const activeBotLevel = getActiveBotLevel();
     dom.aiOptions.classList.toggle('hidden', !isBotMode);
+    if (!isBotMode) closeDifficultyPopover();
     if (dom.teachOptions) dom.teachOptions.classList.toggle('hidden', state.mode !== 'teach');
     dom.autoFlipWrap.classList.toggle('hidden', state.mode !== 'pvp');
     renderTeachStatus();
 
     dom.modeSwitcher.value = state.mode;
-    dom.difficultySwitcher.value = activeBotLevel;
+    renderDifficultyPicker();
     dom.humanColorSwitcher.value = state.humanColor;
     if (dom.humanColorIcon) {
       dom.humanColorIcon.textContent = state.humanColor === 'b' ? '♚' : '♔';
@@ -1785,6 +2350,49 @@
     dom.soundIcon.textContent = state.soundEnabled ? '🔊' : '🔇';
     dom.soundLabel.textContent = state.soundEnabled ? t('soundOn') : t('soundOff');
     ChessSound.setEnabled(state.soundEnabled);
+  }
+
+  function openDifficultyPopover() {
+    if (!dom.difficultyPopover || !dom.btnDifficultyPicker) return;
+    dom.difficultyPopover.classList.remove('hidden');
+    dom.btnDifficultyPicker.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeDifficultyPopover() {
+    if (!dom.difficultyPopover || !dom.btnDifficultyPicker) return;
+    dom.difficultyPopover.classList.add('hidden');
+    dom.btnDifficultyPicker.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderDifficultyPicker() {
+    const elo = getActiveBotElo();
+    const info = getEloTierInfo(elo);
+
+    if (dom.difficultyPickerLabel) {
+      if (info.preset && SHORT_LEVEL_KEYS[info.preset]) {
+        dom.difficultyPickerLabel.textContent = `${t(SHORT_LEVEL_KEYS[info.preset])} ${elo}`;
+      } else {
+        dom.difficultyPickerLabel.textContent = `${elo} Elo`;
+      }
+    }
+    if (dom.eloTierBadge) {
+      dom.eloTierBadge.textContent = t(info.tierKey);
+    }
+    if (dom.eloSlider && document.activeElement !== dom.eloSlider) {
+      dom.eloSlider.value = String(elo);
+    }
+    if (dom.eloNumberInput && document.activeElement !== dom.eloNumberInput) {
+      dom.eloNumberInput.value = String(elo);
+    }
+    if (dom.eloDescLine) {
+      dom.eloDescLine.textContent = t(info.descKey, { elo });
+    }
+    if (dom.difficultyPresets) {
+      dom.difficultyPresets.querySelectorAll('.diff-preset-btn').forEach((btn) => {
+        const presetElo = Number(btn.dataset.elo);
+        btn.classList.toggle('active', presetElo === elo);
+      });
+    }
   }
 
   function renderAll() {
@@ -1956,10 +2564,8 @@
     renderStatusCard();
     renderControls();
 
-    const activeLevel = getActiveBotLevel();
-    const sfLevel = activeLevel;
-    const fallbackLevel = activeLevel;
-    const minDelay = activeLevel === 'novice' || activeLevel === 'easy' ? 350 : 380;
+    const activeElo = getActiveBotElo();
+    const minDelay = activeElo <= 1100 ? 350 : 380;
     const startedAt = Date.now();
     const snapshot = state.engine.clone();
 
@@ -1977,13 +2583,13 @@
       const waitLeft = Math.max(0, minDelay - (Date.now() - startedAt));
       setTimeout(() => {
         if (token !== state.aiRequestToken) return;
-        const best = ChessAI.findBestMove(state.engine, fallbackLevel);
+        const best = ChessAI.findBestMove(state.engine, activeElo);
         applyChosenMove(best);
       }, waitLeft);
     };
 
     if (typeof ChessStockfish !== 'undefined' && ChessStockfish.isSupported()) {
-      ChessStockfish.findBestMove(snapshot, sfLevel)
+      ChessStockfish.findBestMove(snapshot, activeElo)
         .then((res) => {
           if (token !== state.aiRequestToken) return;
           if (!res || !res.move) {
@@ -4043,6 +4649,7 @@
     });
 
     window.addEventListener('pagehide', () => {
+      cancelCoachVoiceRecording();
       if (state.mode === 'lan' && state.lan.everConnected) {
         saveLanSession();
         if (state.lan.conn) lanSend({ t: 'bye', reason: 'reload' });
@@ -4165,18 +4772,71 @@
       }
     });
 
-    // AI & Teaching difficulty switch (4 levels: novice / easy / medium / hard)
-    dom.difficultySwitcher.addEventListener('change', () => {
-      const nextLevel = dom.difficultySwitcher.value;
-      if (!VALID_BOT_LEVELS.includes(nextLevel) || nextLevel === getActiveBotLevel()) return;
-      if (state.mode === 'teach') {
-        state.teachLevel = nextLevel;
-      } else {
-        state.aiLevel = nextLevel;
+    // AI & Teaching difficulty + fine-grained Elo popover (400-3000 Elo + 4 quick presets)
+    if (dom.btnDifficultyPicker) {
+      dom.btnDifficultyPicker.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (dom.difficultyPopover && dom.difficultyPopover.classList.contains('hidden')) {
+          openDifficultyPopover();
+        } else {
+          closeDifficultyPopover();
+        }
+      });
+    }
+    if (dom.difficultyPresets) {
+      dom.difficultyPresets.addEventListener('click', (e) => {
+        const btn = e.target.closest('.diff-preset-btn');
+        if (!btn) return;
+        const presetElo = Number(btn.dataset.elo);
+        if (Number.isFinite(presetElo)) {
+          setActiveBotElo(presetElo);
+        }
+      });
+    }
+    if (dom.eloSlider) {
+      dom.eloSlider.addEventListener('input', () => {
+        const val = clampElo(dom.eloSlider.value);
+        if (dom.eloNumberInput) dom.eloNumberInput.value = String(val);
+        setActiveBotElo(val);
+      });
+    }
+    if (dom.btnEloDown) {
+      dom.btnEloDown.addEventListener('click', () => {
+        const cur = getActiveBotElo();
+        const next = Math.max(ELO_MIN, Math.floor((cur - 1) / ELO_STEP) * ELO_STEP);
+        setActiveBotElo(next);
+      });
+    }
+    if (dom.btnEloUp) {
+      dom.btnEloUp.addEventListener('click', () => {
+        const cur = getActiveBotElo();
+        const next = Math.min(ELO_MAX, Math.ceil((cur + 1) / ELO_STEP) * ELO_STEP);
+        setActiveBotElo(next);
+      });
+    }
+    if (dom.eloNumberInput) {
+      dom.eloNumberInput.addEventListener('change', () => {
+        const val = clampElo(dom.eloNumberInput.value);
+        dom.eloNumberInput.value = String(val);
+        if (dom.eloSlider) dom.eloSlider.value = String(val);
+        setActiveBotElo(val);
+      });
+      dom.eloNumberInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          dom.eloNumberInput.blur();
+        }
+      });
+    }
+    document.addEventListener('click', (e) => {
+      if (
+        dom.difficultyPopover &&
+        !dom.difficultyPopover.classList.contains('hidden') &&
+        dom.difficultyPickerWrap &&
+        !dom.difficultyPickerWrap.contains(e.target)
+      ) {
+        closeDifficultyPopover();
       }
-      saveGameState();
-      renderPlayerBars();
-      renderControls();
     });
 
     // Human color in AI & Teaching modes
@@ -4240,6 +4900,7 @@
         state.coachEnabled = dom.toggleCoach.checked;
         savePrefs();
         if (!state.coachEnabled) {
+          cancelCoachVoiceRecording();
           stopCoachSpeech();
         } else if (!state.coachEval && state.engine.history.length > 0) {
           const hist = state.engine.history;
@@ -4293,6 +4954,9 @@
 
     if (dom.coachAskForm) {
       dom.coachAskForm.addEventListener('submit', handleCoachAskSubmit);
+    }
+    if (dom.btnCoachMic) {
+      dom.btnCoachMic.addEventListener('click', toggleCoachVoiceInput);
     }
     if (dom.coachQuickPrompts) {
       dom.coachQuickPrompts.addEventListener('click', (e) => {
@@ -4499,10 +5163,11 @@
       if (e.target === dom.confirmModal) closeConfirmModal();
     });
 
-    // Keyboard shortcuts (Escape closes secondary modals)
+    // Keyboard shortcuts (Escape closes secondary modals & popovers)
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (!dom.confirmModal.classList.contains('hidden')) closeConfirmModal();
+        if (dom.difficultyPopover && !dom.difficultyPopover.classList.contains('hidden')) closeDifficultyPopover();
+        else if (!dom.confirmModal.classList.contains('hidden')) closeConfirmModal();
         else if (dom.aiSettingsModal && !dom.aiSettingsModal.classList.contains('hidden')) closeAiSettingsModal();
         else if (!dom.lanModal.classList.contains('hidden')) dom.lanModal.classList.add('hidden');
         else if (!dom.guideModal.classList.contains('hidden')) dom.guideModal.classList.add('hidden');
@@ -4517,6 +5182,7 @@
   }
 
   function applyLanguage(lang) {
+    cancelCoachVoiceRecording();
     stopCoachSpeech();
     state.coachCustomReply = null;
     state.lang = ChessI18n.setLang(lang);

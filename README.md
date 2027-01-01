@@ -78,8 +78,8 @@
 ### 2. Stockfish 19 WASM AI Engine & Interactive Teaching Mode (`js/stockfish_adapter.js`, `js/ai.js`, `js/coach.js`)
 - **Stockfish 19 Lite Single-Threaded WASM (1.8 MB, Mobile-Ready)**:
   - Lazy-loaded inside a background **Web Worker** (`vendor/stockfish/stockfish-19-lite-single.wasm`) with zero `COOP/COEP` or `SharedArrayBuffer` requirement — works smoothly on desktop, iOS Safari, Android Chrome, and WeChat WebViews, with automatic instant fallback to the built-in Minimax Alpha-Beta JS engine (`js/ai.js`).
-  - **Calibrated Difficulty Levels**: `Teaching` (`Skill 0, depth 2`), `Easy` (`Skill 1, depth 4`), `Medium` (`~1580 Elo`), and `Hard` (`~2450 Elo` Master strength).
-  - **Full-Strength MultiPV-3 Hints & Coach Grounding**: Powers both the **Hint** button and **OpenAI Smart Coach** Q&A with real Stockfish 19 top-3 evaluations and mate-in-N calculations.
+  - **4 Quick Presets + Continuous `400–3000 Elo` Fine-Tuning**: Choose `Novice (600)`, `Easy (1000)`, `Medium (1600)`, or `Master (2400)` in one click — or drag/step/type any exact Elo from `400` to `3000` (Stockfish 19 native `UCI_LimitStrength` + `UCI_Elo` from `1320–3000`, plus human-like MultiPV calibration for `400–1319`), saved independently for `vs AI` and `Coaching` modes.
+  - **Full-Strength MultiPV-3 Hints, Voice Q&A (`🎤`) & OpenAI Smart Coach**: Powers both the **Hint** button and **OpenAI Smart Coach** Q&A (typing, 4 one-tap quick prompts, or hands-free **OpenAI Speech-to-Text** `/api/stt` via `gpt-4o-mini-transcribe` / `whisper-1` so young kids can simply talk to the coach).
 - **Teaching Match Mode (`Coaching`)**:
   - Pairs the player against a gentle **Teaching Bot** that plays natural, forgiving moves.
   - Selecting or dragging any own piece runs `ChessCoach.classifyTargetsForSquare()` to light up every destination square in real time:

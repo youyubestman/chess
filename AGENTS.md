@@ -25,11 +25,12 @@ chess/
 ├── .vercelignore           # Excludes docs/, README*.md, AGENTS.md, node_modules from Vercel deploy
 ├── api/
 │   ├── coach.mjs           # Vercel Node.js Function: Engine-grounded OpenAI Coach (move/hint/ask) + metrics
+│   ├── stt.mjs             # Vercel Node.js Function: OpenAI Speech-to-Text (gpt-4o-mini-transcribe / whisper-1) + metrics
 │   └── tts.mjs             # Vercel Node.js Function: Microsoft Neural TTS + 7d CDN cache + metrics
 ├── css/style.css           # Adaptive senior/kid-friendly UI, 3 themes, 3D Princess CSS rig
 ├── js/
 │   ├── coach_lines.js      # 1,014 curated funny coach lines (27 flavors × 6 languages)
-│   ├── i18n.js             # 6-language UI dictionary (417 keys), browser auto-detect & formatters
+│   ├── i18n.js             # 6-language UI dictionary (456 keys), browser auto-detect & formatters
 │   ├── pieces.js           # Crisp SVG piece generator + localized piece labels
 │   ├── sound.js            # Zero-asset Web Audio procedural wood & coach SFX
 │   ├── engine.js           # Pure FIDE chess engine (zero DOM dependencies)
@@ -74,15 +75,15 @@ npm install
 npx vercel dev
 
 # Fast syntax check across all JS/MJS files
-for f in js/*.js api/tts.mjs; do node --check "$f" || exit 1; done
+for f in js/*.js api/*.mjs; do node --check "$f" || exit 1; done
 
 # Production deployment to Vercel (no GitHub required)
 vercel deploy --prod
 ```
 
-### Optional Environment Variables (`api/coach.mjs`, `api/tts.mjs`)
-- `OPENAI_API_KEY`: Optional (server env or browser BYOK via `localStorage` `family_chess_ai_key_v1`). Enables the engine-grounded OpenAI Smart Coach (`/api/coach`: move critique, Hint tactical explanation, and interactive Q&A) **exclusively in `ai` and `teach` modes** (hidden & disabled in `pvp`/`lan` for fair play). Falls back cleanly to built-in local coach when unset.
-- `OPENAI_MODEL` / `OPENAI_BASE_URL`: Optional. Defaults to `gpt-4o-mini` and `https://api.openai.com/v1` (supports OpenAI-compatible endpoints).
+### Optional Environment Variables (`api/coach.mjs`, `api/stt.mjs`, `api/tts.mjs`)
+- `OPENAI_API_KEY`: Optional (server env or browser BYOK via `localStorage` `family_chess_ai_key_v1`). Enables the engine-grounded OpenAI Smart Coach (`/api/coach`: move critique, Hint tactical explanation, interactive Q&A) and kid-friendly Voice Question Input (`/api/stt`: `gpt-4o-mini-transcribe` with automatic `whisper-1` fallback) **exclusively in `ai` and `teach` modes** (hidden & disabled in `pvp`/`lan` for fair play). Falls back cleanly to built-in local coach when unset.
+- `OPENAI_MODEL` / `OPENAI_STT_MODEL` / `OPENAI_BASE_URL`: Optional. Defaults to `gpt-4o-mini`, `gpt-4o-mini-transcribe`, and `https://api.openai.com/v1` (supports OpenAI-compatible endpoints).
 - `AZURE_SPEECH_KEY` & `AZURE_SPEECH_REGION`: Optional. When both are set, `/api/tts` uses the official Azure Speech REST API and automatically falls back to free `msedge-tts` on error.
 
 ---
@@ -127,7 +128,7 @@ vercel deploy --prod
 
 ### 4.6 Adaptive Senior/Kid-Friendly Layout & Theme Migration (`css/style.css`, `js/app.js`)
 - Default theme is **`forest`** (`THEME_PREF_VERSION = 2` in `js/app.js`). If changing defaults in the future, bump `THEME_PREF_VERSION` carefully rather than breaking explicit user choices.
-- Match settings (`#mode-switcher`, `#difficulty-switcher`, `#human-color-switcher`, `#timer-switcher`, `#toggle-zh-labels`, `#toggle-auto-flip`) live on a single compact pill row inside `.top-bar` alongside `#lang-switcher`, freeing `.right-panel` for the 3D Coach (plus slim standalone `#teach-options` in `teach` mode or `#lan-options` in `lan` mode). Keep `.top-bar` strictly single-row on both `1440×900` and `2560×1300` across all 6 languages, wrapping gracefully below `1240px`. Always reset `<select>.value` to current `state` before opening `#confirm-modal` so Cancel never leaves the dropdown desynced. Keep `.setting-group` and `.segmented` CSS intact for `#lan-modal`.
+- Match settings (`#mode-switcher`, `#btn-difficulty-picker` + `#difficulty-popover` with 4 presets & continuous `400–3000 Elo` fine-tuning, `#human-color-switcher`, `#timer-switcher`, `#toggle-zh-labels`, `#toggle-auto-flip`) live on a single compact pill row inside `.top-bar` alongside `#lang-switcher`, freeing `.right-panel` for the 3D Coach (plus slim standalone `#teach-options` in `teach` mode or `#lan-options` in `lan` mode). Keep `.top-bar` strictly single-row on both `1440×900` and `2560×1300` across all 6 languages, wrapping gracefully below `1240px`. Always reset `<select>.value` to current `state` before opening `#confirm-modal` so Cancel never leaves the dropdown desynced. Keep `.setting-group` and `.segmented` CSS intact for `#lan-modal`.
 - Player name inputs use `em`-based sizing (`calcInputWidthCss`) so resizing between laptop and 2K/4K screens never clips long names like `Teaching Bot (Friendly)` or `教学电脑（温和陪练）`.
 - Keep both **`1440×900`** (laptop) and **`2560×1300`** (2K desktop) free of horizontal overflow and free of vertical clipping (`#player-bar-bottom` must fit within viewport height while keeping the board as tall as possible).
 

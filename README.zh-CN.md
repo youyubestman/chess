@@ -78,8 +78,8 @@
 ### 2. Stockfish 19 WASM 棋力引擎与教学安全雷达（`js/stockfish_adapter.js`, `js/ai.js`, `js/coach.js`）
 - **Stockfish 19 单线程轻量版 WASM（仅 1.8 MB，手机浏览器全兼容）**：
   - 进入人机/教学模式后在后台 **Web Worker**（`vendor/stockfish/stockfish-19-lite-single.wasm`）按需懒加载，无需 `COOP/COEP` 或 `SharedArrayBuffer`，全面兼容 iOS Safari、Android Chrome 与微信浏览器；首次加载中或离线时无缝兜底内置纯 JS 引擎（`js/ai.js`）。
-  - **精准梯度难度**：`教学对战`（Skill 0 / 2 层）、`入门`（Skill 1 / 4 层）、`进阶`（约 1580 Elo）、`大师`（约 2450 Elo 真大师级棋力）。
-  - **满血 MultiPV-3 走法提示与 AI 助教加持**：点击「走法提示」或在人机/教学模式向 OpenAI 助教提问时，自动调用 Stockfish 19 满血算出前 3 步最佳走法与精准胜率/杀棋步数。
+  - **4 档快捷预设 + 400–3000 连续 Elo 精细调节**：人机练习与教学对战均支持一键选择 `萌新 600` / `入门 1000` / `进阶 1600` / `大师 2400`，或通过滑块 / `±50` 步进 / 手动输入精确设定 `400–3000 Elo`（`1320–3000` 启用 Stockfish 19 原生 `UCI_Elo` 限力，`400–1319` 采用 MultiPV 温和采样平滑过渡），两种模式独立记忆。
+  - **满血 MultiPV-3 走法提示、语音提问（`🎤`）与 OpenAI 智能助教**：支持文字提问、4 个一键快捷问题以及接入 **OpenAI Speech-to-Text（`/api/stt`，`gpt-4o-mini-transcribe` / `whisper-1`）** 的点击说话语音提问，小朋友不用打字就能直接开口问棋！
 - **教学对战模式（`teach`）**：
   - 搭配温和的「教学电脑（温和陪练）」，让新手和小朋友敢想敢走。
   - 点击或拖动任意己方棋子时，调用 `ChessCoach.classifyTargetsForSquare()` 实时扫描所有合法落点：

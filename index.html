@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>亲子国际象棋 · 多语言对弈棋盘</title>
-  <link rel="stylesheet" href="css/style.css?v=20270102b">
+  <link rel="stylesheet" href="css/style.css?v=20270102c">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -46,15 +46,57 @@
         </label>
 
         <div id="ai-options" class="top-inline-group hidden">
-          <label class="top-select-wrap" data-i18n-title="aiLevelLabel" title="电脑难度">
-            <span class="top-pill-ico" aria-hidden="true">🎯</span>
-            <select id="difficulty-switcher" class="top-select" data-i18n-aria="aiLevelLabel" aria-label="电脑难度">
-              <option value="novice" data-i18n="levelNovice">萌新</option>
-              <option value="easy" data-i18n="levelEasy">入门</option>
-              <option value="medium" data-i18n="levelMedium" selected>进阶</option>
-              <option value="hard" data-i18n="levelHard">大师</option>
-            </select>
-          </label>
+          <div class="top-popover-anchor" id="difficulty-picker-wrap">
+            <button type="button" id="btn-difficulty-picker" class="top-select-wrap top-difficulty-btn" data-i18n-title="aiLevelLabel" data-i18n-aria="aiLevelLabel" title="电脑难度" aria-label="电脑难度" aria-haspopup="dialog" aria-expanded="false">
+              <span class="top-pill-ico" aria-hidden="true">🎯</span>
+              <span id="difficulty-picker-label" class="top-difficulty-label">进阶 1600</span>
+              <span class="top-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="difficulty-popover" class="difficulty-popover hidden" role="dialog" data-i18n-aria="eloPopoverTitle" aria-label="电脑难度与 Elo 分数">
+              <div class="diff-pop-head">
+                <strong data-i18n="eloPopoverTitle">电脑难度与 Elo 分数</strong>
+                <span id="elo-tier-badge" class="diff-tier-badge">进阶挑战</span>
+              </div>
+              <div id="difficulty-presets" class="diff-presets-grid" role="group" data-i18n-aria="aiLevelLabel" aria-label="电脑难度">
+                <button type="button" class="diff-preset-btn" data-level="novice" data-elo="600">
+                  <span class="diff-preset-name" data-i18n="levelNovice">萌新</span>
+                  <span class="diff-preset-elo">600</span>
+                </button>
+                <button type="button" class="diff-preset-btn" data-level="easy" data-elo="1000">
+                  <span class="diff-preset-name" data-i18n="levelEasy">入门</span>
+                  <span class="diff-preset-elo">1000</span>
+                </button>
+                <button type="button" class="diff-preset-btn active" data-level="medium" data-elo="1600">
+                  <span class="diff-preset-name" data-i18n="levelMedium">进阶</span>
+                  <span class="diff-preset-elo">1600</span>
+                </button>
+                <button type="button" class="diff-preset-btn" data-level="hard" data-elo="2400">
+                  <span class="diff-preset-name" data-i18n="levelHard">大师</span>
+                  <span class="diff-preset-elo">2400</span>
+                </button>
+              </div>
+              <div class="diff-elo-section">
+                <div class="diff-elo-head">
+                  <label for="elo-slider" class="diff-elo-label" data-i18n="eloSliderLabel">精细 Elo 调节</label>
+                  <div class="diff-elo-input-wrap">
+                    <button type="button" id="btn-elo-down" class="diff-elo-step-btn" data-i18n-aria="eloStepDownAria" aria-label="降低 50 Elo">−</button>
+                    <input type="number" id="elo-number-input" class="diff-elo-input" min="400" max="3000" step="10" value="1600" data-i18n-aria="eloInputAria" aria-label="输入 Elo 分数">
+                    <span class="diff-elo-unit">Elo</span>
+                    <button type="button" id="btn-elo-up" class="diff-elo-step-btn" data-i18n-aria="eloStepUpAria" aria-label="提高 50 Elo">+</button>
+                  </div>
+                </div>
+                <input type="range" id="elo-slider" class="diff-elo-slider" min="400" max="3000" step="50" value="1600" data-i18n-aria="eloSliderLabel" aria-label="精细 Elo 调节">
+                <div class="diff-elo-ticks" aria-hidden="true">
+                  <span>400</span>
+                  <span>1000</span>
+                  <span>1600</span>
+                  <span>2200</span>
+                  <span>3000</span>
+                </div>
+                <p id="elo-desc-line" class="diff-elo-desc"></p>
+              </div>
+            </div>
+          </div>
           <label class="top-select-wrap" data-i18n-title="humanColorLabel" title="我方执棋">
             <span id="human-color-icon" class="top-pill-ico" aria-hidden="true">♔</span>
             <select id="human-color-switcher" class="top-select" data-i18n-aria="humanColorLabel" aria-label="我方执棋">
@@ -309,6 +351,7 @@
             </div>
             <form id="coach-ask-form" class="coach-ask-form hidden">
               <button type="button" id="btn-coach-ai-settings" class="coach-ai-settings-btn" data-i18n-title="aiSettingsBtnTitle" data-i18n-aria="aiSettingsBtnTitle" title="配置 OpenAI API Key" aria-label="配置 OpenAI API Key">⚙️</button>
+              <button type="button" id="btn-coach-mic" class="coach-mic-btn" data-i18n-title="coachMicTitle" data-i18n-aria="coachMicTitle" title="点一下说话提问（支持 OpenAI 语音识别）" aria-label="点一下说话提问（支持 OpenAI 语音识别）">🎤</button>
               <input type="text" id="coach-ask-input" class="coach-ask-input" maxlength="160" data-i18n-placeholder="coachAskPlaceholder" placeholder="问助教：下一步怎么走？哪里有危险？" autocomplete="off">
               <button type="submit" id="btn-coach-ask" class="coach-ask-btn" data-i18n="coachAskBtn">提问</button>
             </form>
@@ -623,15 +666,15 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270102b"></script>
+  <script src="js/i18n.js?v=20270102c"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270101l"></script>
-  <script src="js/ai.js?v=20270102a"></script>
-  <script src="js/stockfish_adapter.js?v=20270102a"></script>
+  <script src="js/ai.js?v=20270102c"></script>
+  <script src="js/stockfish_adapter.js?v=20270102c"></script>
   <script src="js/coach.js?v=20270101x"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270102b"></script>
+  <script src="js/app.js?v=20270102c"></script>
 </body>
 </html>

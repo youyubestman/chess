@@ -240,6 +240,243 @@ input {
   cursor: not-allowed;
 }
 
+/* 顶部电脑难度 + 精细 Elo 浮层选择器 */
+.top-popover-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.top-difficulty-btn {
+  font-family: inherit;
+  color: var(--text-main);
+  font-size: clamp(13px, 0.86vw, 20px);
+  font-weight: 700;
+}
+
+.top-difficulty-btn[aria-expanded="true"] {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(47, 125, 77, 0.16);
+}
+
+.top-difficulty-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.top-caret {
+  font-size: 0.78em;
+  opacity: 0.65;
+  margin-left: 1px;
+  transition: transform 0.16s ease;
+}
+
+.top-difficulty-btn[aria-expanded="true"] .top-caret {
+  transform: rotate(180deg);
+}
+
+.difficulty-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(310px, 23vw, 400px);
+  max-width: calc(100vw - 24px);
+  z-index: 450;
+  padding: clamp(13px, 0.9vw, 18px);
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 18px 40px rgba(34, 24, 16, 0.2), 0 4px 12px rgba(34, 24, 16, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: pop-fade-in 0.16s ease-out;
+}
+
+@keyframes pop-fade-in {
+  from { opacity: 0; transform: translate(-50%, -6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.diff-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diff-pop-head strong {
+  font-size: clamp(14.5px, 0.92vw, 19px);
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.diff-tier-badge {
+  font-size: clamp(12px, 0.76vw, 15.5px);
+  font-weight: 800;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.diff-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.diff-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 4px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-main);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.diff-preset-btn:hover {
+  background: #fff;
+  border-color: var(--border-strong);
+}
+
+.diff-preset-btn:active {
+  transform: scale(0.96);
+}
+
+.diff-preset-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 2px 8px rgba(47, 125, 77, 0.14);
+}
+
+.diff-preset-name {
+  font-size: clamp(13px, 0.84vw, 17px);
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.diff-preset-elo {
+  font-size: clamp(11px, 0.72vw, 14px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.diff-elo-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.diff-elo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diff-elo-label {
+  font-size: clamp(13px, 0.82vw, 17px);
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.diff-elo-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.diff-elo-step-btn {
+  width: clamp(26px, 1.65vw, 34px);
+  height: clamp(26px, 1.65vw, 34px);
+  border-radius: 8px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-main);
+  font-size: clamp(15px, 0.95vw, 20px);
+  font-weight: 800;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.diff-elo-step-btn:hover {
+  background: #fff;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.diff-elo-input {
+  width: 68px;
+  border: 1.5px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: clamp(14px, 0.88vw, 18px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 3px 4px;
+  outline: none;
+}
+
+.diff-elo-input:focus {
+  border-color: var(--accent);
+  background: #fff;
+}
+
+.diff-elo-unit {
+  font-size: clamp(12px, 0.76vw, 15px);
+  font-weight: 700;
+  color: var(--text-sub);
+  margin-right: 2px;
+}
+
+.diff-elo-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  height: 6px;
+  cursor: pointer;
+}
+
+.diff-elo-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: clamp(10.5px, 0.68vw, 13px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-sub);
+  opacity: 0.78;
+  margin-top: -3px;
+}
+
+.diff-elo-desc {
+  margin: 2px 0 0;
+  font-size: clamp(12px, 0.76vw, 15.5px);
+  line-height: 1.45;
+  color: var(--text-sub);
+  background: var(--surface-muted);
+  padding: 7px 10px;
+  border-radius: 10px;
+}
+
 .top-toggle-pill {
   position: relative;
   display: inline-flex;
@@ -1853,6 +2090,53 @@ body.hide-zh-labels .piece-zh-tag {
 
 .coach-ai-settings-btn:active {
   transform: scale(0.95);
+}
+
+/* AI 助教语音提问麦克风按钮 */
+.coach-mic-btn {
+  flex-shrink: 0;
+  width: clamp(32px, 2vw, 44px);
+  height: clamp(32px, 2vw, 44px);
+  border-radius: 10px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-main);
+  font-size: clamp(14px, 0.92vw, 20px);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+.coach-mic-btn:hover:not(:disabled) {
+  background: #fff;
+  border-color: var(--accent);
+}
+
+.coach-mic-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.coach-mic-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.coach-mic-btn.is-recording {
+  background: #fdeae8;
+  border-color: #d94338;
+  color: #c62828;
+  animation: coach-mic-pulse 1.15s ease-in-out infinite;
+}
+
+.coach-mic-btn.is-busy {
+  background: #eef7f1;
+  border-color: var(--accent);
+}
+
+@keyframes coach-mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(217, 67, 56, 0.42); }
+  50% { box-shadow: 0 0 0 6px rgba(217, 67, 56, 0); }
 }
 
 /* OpenAI 设置弹窗 */

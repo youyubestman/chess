@@ -236,13 +236,31 @@
 
     orderMoves(moves);
 
-    const config = {
-      novice: { depth: 1, useQ: false, jitter: 210, timeMs: 220,  blunderChance: 0.40 },
-      easy:   { depth: 1, useQ: false, jitter: 120, timeMs: 300,  blunderChance: 0.18 },
-      medium: { depth: 2, useQ: true,  jitter: 22,  timeMs: 700,  blunderChance: 0 },
-      hard:   { depth: 3, useQ: true,  jitter: 6,   timeMs: 1400, blunderChance: 0 },
-      hint:   { depth: 3, useQ: true,  jitter: 0,   timeMs: 850,  blunderChance: 0 },
-    }[level || 'medium'] || { depth: 2, useQ: true, jitter: 20, timeMs: 700, blunderChance: 0 };
+    let config;
+    if (typeof level === 'number' && Number.isFinite(level)) {
+      const elo = Math.max(400, Math.min(3000, Math.round(level)));
+      if (elo < 800) {
+        const t = (elo - 400) / 400;
+        config = { depth: 1, useQ: false, jitter: Math.round(240 - t * 90), timeMs: 220, blunderChance: Number((0.46 - t * 0.22).toFixed(2)) };
+      } else if (elo < 1300) {
+        const t = (elo - 800) / 500;
+        config = { depth: t > 0.55 ? 2 : 1, useQ: t > 0.7, jitter: Math.round(135 - t * 95), timeMs: 360, blunderChance: Number((0.20 * (1 - t)).toFixed(2)) };
+      } else if (elo < 1900) {
+        const t = (elo - 1300) / 600;
+        config = { depth: 2, useQ: true, jitter: Math.round(32 - t * 22), timeMs: 700, blunderChance: 0 };
+      } else {
+        const t = Math.min(1, (elo - 1900) / 1100);
+        config = { depth: 3, useQ: true, jitter: Math.round(10 * (1 - t)), timeMs: Math.round(1000 + t * 500), blunderChance: 0 };
+      }
+    } else {
+      config = {
+        novice: { depth: 1, useQ: false, jitter: 210, timeMs: 220,  blunderChance: 0.40 },
+        easy:   { depth: 1, useQ: false, jitter: 120, timeMs: 300,  blunderChance: 0.18 },
+        medium: { depth: 2, useQ: true,  jitter: 22,  timeMs: 700,  blunderChance: 0 },
+        hard:   { depth: 3, useQ: true,  jitter: 6,   timeMs: 1400, blunderChance: 0 },
+        hint:   { depth: 3, useQ: true,  jitter: 0,   timeMs: 850,  blunderChance: 0 },
+      }[level || 'medium'] || { depth: 2, useQ: true, jitter: 20, timeMs: 700, blunderChance: 0 };
+    }
 
     const deadline = Date.now() + config.timeMs;
     const scored = [];

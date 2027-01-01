@@ -78,8 +78,8 @@
 ### 2. Stockfish 19 WASM AIエンジン＆レッスン安全レーダー（`js/stockfish_adapter.js`, `js/ai.js`, `js/coach.js`）
 - **Stockfish 19 軽量シングルスレッド WASM（1.8 MB・スマホ完全対応）**：
   - バックグラウンドの **Web Worker**（`vendor/stockfish/stockfish-19-lite-single.wasm`）でオンデマンド読み込み。`COOP/COEP` や `SharedArrayBuffer` 不要で iOS Safari・Android Chrome でも動作し、読込中やオフライン時は内蔵 JS エンジン（`js/ai.js`）へ自動フォールバック。
-  - **段階的な強さ設定**：`レッスン`（Skill 0・深さ2）、`入門`（Skill 1・深さ4）、`中級`（約1580 Elo）、`マスター`（約2450 Elo）。
-  - **フルパワー MultiPV-3 ヒント＆AIコーチ連携**：一手ヒントと OpenAI スマートコーチの質問回答に Stockfish 19 の上位3候補手・詰み読み評価を自動供給。
+  - **4段階プリセット＋400〜3000 Elo の細かい強さ調整**：CPU練習・レッスン対戦ともに `初心 600` / `入門 1000` / `中級 1600` / `達人 2400` のワンクリック切替に加え、スライダーや数値入力で `400〜3000 Elo` を自在に設定可能（`1320〜3000` は Stockfish 19 ネイティブ `UCI_Elo` 制限、`400〜1319` は MultiPV 穏やかサンプリング）。
+  - **フルパワー MultiPV-3 ヒント・音声質問（`🎤`）・OpenAI スマートコーチ**：一手ヒント、4つのクイック質問ボタンに加え、**OpenAI Speech-to-Text（`/api/stt`、`gpt-4o-mini-transcribe` / `whisper-1`）** による音声入力で、子どもがタイピングなしで声で質問できます。
 - **レッスン対戦モード（`teach`）**：
   - 穏やかに付き合ってくれる専用「レッスンAI」と対局しながら上達できます。
   - 自分の駒を選ぶ／ドラッグすると `ChessCoach.classifyTargetsForSquare()` が全移動先をリアルタイム評価：
