@@ -1509,7 +1509,7 @@ body.hide-zh-labels .piece-zh-tag {
 }
 
 .coach-identity strong {
-  font-size: clamp(17px, 1.05vw, 24px);
+  font-size: clamp(21px, 1.25vw, 28px);
   font-weight: 800;
   white-space: nowrap;
 }
@@ -1524,13 +1524,13 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-voice-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: clamp(5px, 0.38vw, 9px) clamp(10px, 0.68vw, 16px);
+  gap: 6px;
+  padding: clamp(6px, 0.44vw, 10px) clamp(12px, 0.78vw, 18px);
   border-radius: 999px;
   border: 1.5px solid var(--border-soft);
   background: rgba(255, 255, 255, 0.85);
   color: var(--text-main);
-  font-size: clamp(13.5px, 0.82vw, 19px);
+  font-size: clamp(15.5px, 0.94vw, 22px);
   font-weight: 700;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
@@ -1548,9 +1548,9 @@ body.hide-zh-labels .piece-zh-tag {
 }
 
 .coach-mood-pill {
-  font-size: clamp(13px, 0.8vw, 18px);
+  font-size: clamp(15px, 0.92vw, 21px);
   font-weight: 800;
-  padding: 3px 11px;
+  padding: 4px 12px;
   border-radius: 999px;
   color: #fff;
   white-space: nowrap;
@@ -1559,9 +1559,9 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-ai-badge {
   border: none;
   font-family: inherit;
-  font-size: clamp(11.5px, 0.72vw, 15px);
+  font-size: clamp(13.5px, 0.82vw, 18px);
   font-weight: 800;
-  padding: 2px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   background: linear-gradient(135deg, #2b8a57, #1c6b8c);
   color: #fff;
@@ -1587,16 +1587,16 @@ body.hide-zh-labels .piece-zh-tag {
   gap: 0;
 }
 
-/* 3D 虚拟公主助教互动舞台（紧凑 1/2 尺寸 + 右侧预制快捷提问按钮） */
+/* 3D 虚拟公主助教互动舞台（左紧凑 3D 公主 + 右侧适老适童大号快捷提问按钮） */
 .coach-stage-row {
   display: grid;
-  grid-template-columns: minmax(110px, 42%) minmax(0, 1fr);
-  gap: clamp(7px, 0.55vw, 12px);
+  grid-template-columns: minmax(104px, 34%) minmax(0, 1fr);
+  gap: clamp(8px, 0.6vw, 13px);
   align-items: stretch;
 }
 
 .coach-stage-row.is-solo {
-  grid-template-columns: minmax(126px, 48%);
+  grid-template-columns: minmax(126px, 46%);
   justify-content: center;
 }
 
@@ -1608,7 +1608,8 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-3d-stage {
   position: relative;
   width: 100%;
-  height: clamp(114px, 6.4vw, 158px);
+  height: auto;
+  min-height: clamp(148px, 8.6vw, 208px);
   border-radius: 13px;
   overflow: hidden;
   cursor: pointer;
@@ -1660,21 +1661,21 @@ body.hide-zh-labels .piece-zh-tag {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: clamp(4px, 0.35vw, 6px);
+  gap: clamp(6px, 0.45vw, 9px);
   min-width: 0;
 }
 
 .coach-quick-btn {
   width: 100%;
   border: 1.5px solid var(--border-soft);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
   color: var(--text-main);
   font-family: inherit;
-  font-size: clamp(12px, 0.76vw, 16.5px);
-  font-weight: 700;
-  line-height: 1.2;
-  padding: clamp(4px, 0.32vw, 7px) clamp(8px, 0.55vw, 12px);
+  font-size: clamp(15.5px, 0.98vw, 22px);
+  font-weight: 800;
+  line-height: 1.28;
+  padding: clamp(7px, 0.5vw, 11px) clamp(10px, 0.7vw, 15px);
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -2126,11 +2127,11 @@ body.hide-zh-labels .piece-zh-tag {
   to { height: 15px; }
 }
 
-/* 助教语音气泡与重播按钮 */
+/* 助教语音气泡与重播按钮（适老适童清晰大字号） */
 .coach-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .coach-speech-bubble {
@@ -2138,11 +2139,11 @@ body.hide-zh-labels .piece-zh-tag {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.88);
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(74, 52, 36, 0.1);
-  border-radius: 12px;
-  padding: 9px 10px 9px 12px;
+  border-radius: 15px;
+  padding: clamp(12px, 0.85vw, 18px) clamp(13px, 0.9vw, 18px);
   box-shadow: 0 2px 8px rgba(48, 32, 18, 0.05);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -2171,22 +2172,22 @@ body.hide-zh-labels .piece-zh-tag {
 
 .coach-comment {
   margin: 0;
-  font-size: clamp(15px, 0.94vw, 21px);
-  line-height: 1.5;
+  font-size: clamp(19px, 1.22vw, 27px);
+  line-height: 1.55;
   color: var(--text-main);
-  font-weight: 600;
+  font-weight: 700;
   flex: 1;
 }
 
 .coach-replay-btn {
   flex-shrink: 0;
-  width: clamp(28px, 1.7vw, 40px);
-  height: clamp(28px, 1.7vw, 40px);
+  width: clamp(34px, 2.1vw, 48px);
+  height: clamp(34px, 2.1vw, 48px);
   border-radius: 50%;
   border: 1.5px solid var(--border-soft);
   background: var(--surface-muted);
   color: var(--accent);
-  font-size: clamp(12px, 0.75vw, 17px);
+  font-size: clamp(14px, 0.9vw, 20px);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -2211,13 +2212,13 @@ body.hide-zh-labels .piece-zh-tag {
 
 .coach-card.coach-off .coach-comment {
   color: var(--text-sub);
-  font-size: 12.5px;
+  font-size: clamp(16px, 0.98vw, 21px);
 }
 
 .coach-ask-form {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .coach-ai-settings-btn {
@@ -2252,13 +2253,13 @@ body.hide-zh-labels .piece-zh-tag {
 /* AI 助教语音提问麦克风按钮 */
 .coach-mic-btn {
   flex-shrink: 0;
-  width: clamp(32px, 2vw, 44px);
-  height: clamp(32px, 2vw, 44px);
-  border-radius: 10px;
+  width: clamp(42px, 2.6vw, 54px);
+  height: clamp(42px, 2.6vw, 54px);
+  border-radius: 12px;
   border: 1.5px solid var(--border-soft);
   background: var(--surface-muted);
   color: var(--text-main);
-  font-size: clamp(14px, 0.92vw, 20px);
+  font-size: clamp(18px, 1.15vw, 25px);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -2404,13 +2405,13 @@ body.hide-zh-labels .piece-zh-tag {
   flex: 1;
   min-width: 0;
   border: 1.5px solid var(--border-soft);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
   color: var(--text-main);
   font-family: inherit;
-  font-size: clamp(13.5px, 0.82vw, 18px);
-  font-weight: 600;
-  padding: clamp(6px, 0.45vw, 9px) clamp(9px, 0.65vw, 13px);
+  font-size: clamp(16.5px, 1.04vw, 23px);
+  font-weight: 700;
+  padding: clamp(9px, 0.6vw, 13px) clamp(11px, 0.78vw, 16px);
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -2427,13 +2428,13 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-ask-btn {
   flex-shrink: 0;
   border: none;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--accent);
   color: #fff;
   font-family: inherit;
-  font-size: clamp(13.5px, 0.82vw, 18px);
+  font-size: clamp(16.5px, 1.04vw, 23px);
   font-weight: 800;
-  padding: clamp(6px, 0.48vw, 10px) clamp(11px, 0.78vw, 16px);
+  padding: clamp(9px, 0.62vw, 13px) clamp(14px, 0.92vw, 20px);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
