@@ -182,13 +182,13 @@ sequenceDiagram
     MQTT-->>Guest: 转发 Answer 与房主公钥
 
     par WebRTC 直连打洞优先
-        Host<-->Guest: ICE / STUN 候选地址连通测试
+        Host<<->>Guest: ICE / STUN 候选地址连通测试
     and 并行协商端到端密钥
         Note over Host,Guest: ECDH P-256 -> HKDF -> AES-256-GCM 会话密钥
     end
 
     alt 直连成功 (局域网约 1ms / 公网穿透成功)
-        Host<-->Guest: WebRTC DataChannel 直接收发走子、换边、心跳
+        Host<<->>Guest: WebRTC DataChannel 直接收发走子、换边、心跳
     else 防火墙或对称 NAT 阻断直连
         Host->>MQTT: 发送 AES-256-GCM 密文数据包
         MQTT-->>Guest: 透传密文 (节点无法解密)

@@ -185,13 +185,13 @@ sequenceDiagram
     MQTT-->>Guest: Deliver Answer + Host PubKey
 
     par Direct-First WebRTC Hole Punching
-        Host<-->Guest: ICE / STUN Connectivity Checks
+        Host<<->>Guest: ICE / STUN Connectivity Checks
     and Standby E2EE Key Derivation
         Note over Host,Guest: ECDH P-256 -> HKDF -> AES-256-GCM Session Key
     end
 
     alt Direct P2P Succeeds (Typical LAN ~1 ms / Open NAT)
-        Host<-->Guest: WebRTC DataChannel (Moves, Sync, Swap, Heartbeat)
+        Host<<->>Guest: WebRTC DataChannel (Moves, Sync, Swap, Heartbeat)
     else Strict NAT / Firewall Blocks Direct P2P
         Host->>MQTT: AES-256-GCM Ciphertext Frame
         MQTT-->>Guest: Forward Opaque Ciphertext

@@ -177,13 +177,13 @@ sequenceDiagram
     MQTT-->>Guest: Answerと公開鍵を配信
 
     par WebRTC P2P 直結試行
-        Host<-->Guest: ICE / STUN 経路確立
+        Host<<->>Guest: ICE / STUN 経路確立
     and 暗号鍵の並列導出
         Note over Host,Guest: ECDH P-256 -> HKDF -> AES-256-GCM 共通鍵生成
     end
 
     alt P2P直結に成功 (LAN約1ms / 通常回線)
-        Host<-->Guest: WebRTC DataChannel で直接対局通信
+        Host<<->>Guest: WebRTC DataChannel で直接対局通信
     else 厳しいNAT・FWで直結不可
         Host->>MQTT: AES-256-GCM 暗号化フレーム送信
         MQTT-->>Guest: 暗号文のまま転送
