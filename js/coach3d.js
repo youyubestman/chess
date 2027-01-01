@@ -35,15 +35,16 @@
   };
 
   const MOOD_VOICE_PROFILE = {
-    brilliant: { pitch: 1.2, rate: 1.06 },
-    excellent: { pitch: 1.15, rate: 1.04 },
-    good: { pitch: 1.1, rate: 1.02 },
-    inaccuracy: { pitch: 1.05, rate: 0.96 },
-    blunder: { pitch: 1.24, rate: 1.1 },
-    idle: { pitch: 1.12, rate: 1.02 },
-    poke: { pitch: 1.22, rate: 1.08 },
+    brilliant: { pitch: 1.46, rate: 1.07 },
+    excellent: { pitch: 1.42, rate: 1.05 },
+    good: { pitch: 1.38, rate: 1.03 },
+    inaccuracy: { pitch: 1.3, rate: 0.98 },
+    blunder: { pitch: 1.5, rate: 1.09 },
+    idle: { pitch: 1.38, rate: 1.03 },
+    poke: { pitch: 1.48, rate: 1.08 },
   };
 
+  const VOICE_PROFILE_VERSION = 'baby1';
   const MAX_CACHE_ENTRIES = 40;
 
   function sanitizeForSpeech(text, lang) {
@@ -209,7 +210,7 @@
         return this.inflightFetches.get(key);
       }
 
-      const url = `/api/tts?lang=${encodeURIComponent(lang)}&tier=${encodeURIComponent(tier)}&text=${encodeURIComponent(clean)}`;
+      const url = `/api/tts?v=${VOICE_PROFILE_VERSION}&lang=${encodeURIComponent(lang)}&tier=${encodeURIComponent(tier)}&text=${encodeURIComponent(clean)}`;
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const timeoutId = setTimeout(() => {
         if (controller) controller.abort();

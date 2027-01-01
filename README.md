@@ -100,8 +100,8 @@
   - Never cuts off sentence #1 mid-word when an AI reply arrives moments later — queues incoming lines cleanly, drops stale middle items under rapid clicks, and pre-fetches the next MP3 in the background.
 - **Microsoft Neural TTS Serverless API (`api/tts.mjs`)**:
   - Powered by Vercel Fluid Compute Node.js Functions + `msedge-tts` with **7-day Vercel Edge CDN caching** (`Cache-Control: public, s-maxage=604800`), optional official Azure Speech upgrade (`AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION`), and automatic offline fallback to browser `speechSynthesis`.
-  - Dedicated native neural voice per language:
-    - `en`: `en-US-AnaNeural` · `zh`: `zh-CN-XiaoyiNeural` · `ja`: `ja-JP-NanamiNeural` · `fr`: `fr-FR-DeniseNeural` · `de`: `de-DE-KatjaNeural` · `es`: `es-ES-ElviraNeural`.
+  - Dedicated cute child / baby neural voice per language:
+    - `en`: `en-US-AnaNeural` · `zh`: `zh-CN-YunxiaNeural` · `fr`: `fr-FR-EloiseNeural` · `ja`: `ja-JP-NanamiNeural` (child-pitched / Azure `ja-JP-AoiNeural`) · `de`: `de-DE-KatjaNeural` (child-pitched / Azure `de-DE-GiselaNeural`) · `es`: `es-ES-ElviraNeural` (child-pitched / Azure `es-ES-AbrilNeural`).
   - Emits Vercel Custom Metrics (`tts.requests`, `tts.duration_ms`) via `@vercel/functions`.
 - **1,014 Handcrafted Dialogue Lines (`js/coach_lines.js`)**:
   - 27 situational flavors × 5–8 non-repeating variants × 6 languages, with emoji-aware speech sanitization so the voice reads naturally without pronouncing raw symbols.

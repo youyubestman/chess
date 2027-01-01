@@ -3,24 +3,41 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 export const maxDuration = 20;
 
-const VOICE_BY_LANG = {
-  zh: 'zh-CN-XiaoyiNeural',
-  ja: 'ja-JP-NanamiNeural',
+// Free Microsoft Edge Neural voices (verified live): genuine cute child/baby voices for zh/en/fr,
+// plus bright child-pitched prosody offset for ja/de/es where Edge only exposes adult base voices.
+const EDGE_VOICE_BY_LANG = {
+  zh: { voice: 'zh-CN-YunxiaNeural', pitchOffsetHz: 0 },
+  ja: { voice: 'ja-JP-NanamiNeural', pitchOffsetHz: 18 },
+  en: { voice: 'en-US-AnaNeural', pitchOffsetHz: 0 },
+  fr: { voice: 'fr-FR-EloiseNeural', pitchOffsetHz: 0 },
+  de: { voice: 'de-DE-KatjaNeural', pitchOffsetHz: 18 },
+  es: { voice: 'es-ES-ElviraNeural', pitchOffsetHz: 18 },
+};
+
+// Official Azure Speech child voices used automatically when AZURE_SPEECH_KEY & AZURE_SPEECH_REGION are set.
+const AZURE_VOICE_BY_LANG = {
+  zh: 'zh-CN-YunxiaNeural',
+  ja: 'ja-JP-AoiNeural',
   en: 'en-US-AnaNeural',
-  fr: 'fr-FR-DeniseNeural',
-  de: 'de-DE-KatjaNeural',
-  es: 'es-ES-ElviraNeural',
+  fr: 'fr-FR-EloiseNeural',
+  de: 'de-DE-GiselaNeural',
+  es: 'es-ES-AbrilNeural',
 };
 
 const PROSODY_BY_TIER = {
-  brilliant: { rate: '+8%', pitch: '+10Hz' },
-  excellent: { rate: '+5%', pitch: '+6Hz' },
-  good: { rate: '+3%', pitch: '+4Hz' },
-  inaccuracy: { rate: '-4%', pitch: '+2Hz' },
-  blunder: { rate: '+9%', pitch: '+12Hz' },
-  idle: { rate: '+3%', pitch: '+4Hz' },
-  poke: { rate: '+8%', pitch: '+10Hz' },
+  brilliant: { rate: '+7%', pitchHz: 20 },
+  excellent: { rate: '+5%', pitchHz: 18 },
+  good: { rate: '+3%', pitchHz: 16 },
+  inaccuracy: { rate: '-2%', pitchHz: 12 },
+  blunder: { rate: '+8%', pitchHz: 22 },
+  idle: { rate: '+3%', pitchHz: 16 },
+  poke: { rate: '+7%', pitchHz: 22 },
 };
+
+function formatPitchHz(hz) {
+  const clamped = Math.max(-20, Math.min(44, Math.round(hz)));
+  return `${clamped >= 0 ? '+' : ''}${clamped}Hz`;
+}
 
 const MAX_TEXT_LENGTH = 260;
 
@@ -106,14 +123,14 @@ async function handleRequest(request) {
     if (request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       text = cleanText(body.text);
-      lang = VOICE_BY_LANG[body.lang] ? body.lang : 'zh';
+      lang = EDGE_VOICE_BY_LANG[body.lang] ? body.lang : 'zh';
       tier = PROSODY_BY_TIER[body.tier] ? body.tier : 'good';
     } else {
       const url = new URL(request.url);
       text = cleanText(url.searchParams.get('text'));
       const qLang = url.searchParams.get('lang') || 'zh';
       const qTier = url.searchParams.get('tier') || 'good';
-      lang = VOICE_BY_LANG[qLang] ? qLang : 'zh';
+      lang = EDGE_VOICE_BY_LANG[qLang] ? qLang : 'zh';
       tier = PROSODY_BY_TIER[qTier] ? qTier : 'good';
     }
   } catch (err) {
@@ -125,24 +142,35 @@ async function handleRequest(request) {
     return Response.json({ error: 'Missing text parameter' }, { status: 400 });
   }
 
-  const voice = VOICE_BY_LANG[lang];
-  const prosody = PROSODY_BY_TIER[tier];
+  const edgeCfg = EDGE_VOICE_BY_LANG[lang];
+  const baseProsody = PROSODY_BY_TIER[tier];
+  let voice = edgeCfg.voice;
   let provider = 'edge-neural';
 
   try {
     let audioBuffer = null;
     if (process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION) {
       provider = 'azure-speech';
+      voice = AZURE_VOICE_BY_LANG[lang] || edgeCfg.voice;
+      const azureProsody = {
+        rate: baseProsody.rate,
+        pitch: formatPitchHz(baseProsody.pitchHz),
+      };
       try {
-        audioBuffer = await synthesizeWithAzureOfficial(text, voice, prosody);
+        audioBuffer = await synthesizeWithAzureOfficial(text, voice, azureProsody);
       } catch (azureErr) {
         console.error('[api/tts] Azure Speech failed, falling back to Edge Neural:', azureErr);
         provider = 'edge-neural';
+        voice = edgeCfg.voice;
       }
     }
 
     if (!audioBuffer) {
-      audioBuffer = await synthesizeWithEdgeNeural(text, voice, prosody);
+      const edgeProsody = {
+        rate: baseProsody.rate,
+        pitch: formatPitchHz(baseProsody.pitchHz + edgeCfg.pitchOffsetHz),
+      };
+      audioBuffer = await synthesizeWithEdgeNeural(text, voice, edgeProsody);
     }
 
     const durationMs = Math.round(performance.now() - startedAt);

@@ -100,7 +100,7 @@
   - 人机快速应手时不会把助教第一句话拦腰截断，自动排队顺畅读完；快速连走时智能跳过积压的过时中间句，并在后台提前预取下一句 MP3 音频。
 - **微软神经网络配音 Serverless 接口（`api/tts.mjs`）**：
   - 基于 Vercel Fluid Compute Node.js Function + `msedge-tts` 免费合成微软神经网络语音，配合 **Vercel Edge CDN 7 天缓存**（`s-maxage=604800`）实现秒级回放；支持通过环境变量无缝升级官方 Azure Speech 服务，断网或纯静态托管时自动降级为浏览器自带 `speechSynthesis`。
-  - 六国专属神经网络女声：`zh-CN-XiaoyiNeural` / `en-US-AnaNeural` / `ja-JP-NanamiNeural` / `fr-FR-DeniseNeural` / `de-DE-KatjaNeural` / `es-ES-ElviraNeural`。
+  - 六国专属宝宝/童声神经网络语音：`zh-CN-YunxiaNeural`（云夏童声）/ `en-US-AnaNeural` / `fr-FR-EloiseNeural` / `ja-JP-NanamiNeural`（童声高音调，配 Azure 时为 `ja-JP-AoiNeural`）/ `de-DE-KatjaNeural`（Azure 为 `de-DE-GiselaNeural`）/ `es-ES-ElviraNeural`（Azure 为 `es-ES-AbrilNeural`）。
   - 通过 `@vercel/functions` 上报自定义监控指标（`tts.requests`、`tts.duration_ms`）。
 - **1,014 条防重复搞笑话术库（`js/coach_lines.js`）**：
   - 覆盖 27 种棋局情境 × 5–8 条变体 × 6 国语言，语音合成前自动清洗表情符号，朗读自然不尴尬。

@@ -100,7 +100,7 @@
   - 前のセリフを途中でぶつ切りにせず順次再生。連続操作時は古い中間セリフを自動間引きし、次の音声MP3をバックグラウンドで先行取得します。
 - **Microsoft Neural TTS サーバーレスAPI（`api/tts.mjs`）**：
   - Vercel Fluid Compute Node.js Function + `msedge-tts` で自然なニューラル音声を合成し、**Vercel Edge CDNに7日間キャッシュ**（`s-maxage=604800`）。環境変数設定で公式 Azure Speech API へも自動アップグレードでき、オフライン時はブラウザ標準 `speechSynthesis` へフォールバックします。
-  - 各言語のネイティブ音声：`ja-JP-NanamiNeural` / `en-US-AnaNeural` / `zh-CN-XiaoyiNeural` / `fr-FR-DeniseNeural` / `de-DE-KatjaNeural` / `es-ES-ElviraNeural`。
+  - 各言語の子ども・ベビー調ニューラル音声：`zh-CN-YunxiaNeural` / `en-US-AnaNeural` / `fr-FR-EloiseNeural` / `ja-JP-NanamiNeural`（子どもピッチ調整・Azure設定時は `ja-JP-AoiNeural`）/ `de-DE-KatjaNeural`（Azure `de-DE-GiselaNeural`）/ `es-ES-ElviraNeural`（Azure `es-ES-AbrilNeural`）。
 - **全1,014パターンの応援セリフ（`js/coach_lines.js`）**：
   - 27シチュエーション × 5〜8バリエーション × 6言語。読み上げ前に絵文字を自動除去して自然な発話を実現。
 
