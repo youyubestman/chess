@@ -77,7 +77,7 @@ vercel deploy --prod
 ```
 
 ### Optional Environment Variables (`api/coach.mjs`, `api/tts.mjs`)
-- `OPENAI_API_KEY`: Optional. Enables the engine-grounded OpenAI Smart Coach (`/api/coach`: smart move critique, Hint tactical explanation, and interactive Q&A). Falls back cleanly to built-in local coach when unset.
+- `OPENAI_API_KEY`: Optional (server env or browser BYOK via `localStorage` `family_chess_ai_key_v1`). Enables the engine-grounded OpenAI Smart Coach (`/api/coach`: move critique, Hint tactical explanation, and interactive Q&A) **exclusively in `ai` and `teach` modes** (hidden & disabled in `pvp`/`lan` for fair play). Falls back cleanly to built-in local coach when unset.
 - `OPENAI_MODEL` / `OPENAI_BASE_URL`: Optional. Defaults to `gpt-4o-mini` and `https://api.openai.com/v1` (supports OpenAI-compatible endpoints).
 - `AZURE_SPEECH_KEY` & `AZURE_SPEECH_REGION`: Optional. When both are set, `/api/tts` uses the official Azure Speech REST API and automatically falls back to free `msedge-tts` on error.
 

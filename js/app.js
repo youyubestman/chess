@@ -1078,15 +1078,23 @@
     renderCoachAiBadge();
   }
 
+  function isAiCoachAllowedInCurrentMode() {
+    return state.mode === 'ai' || state.mode === 'teach';
+  }
+
   function renderCoachAiBadge() {
+    const allowed = isAiCoachAllowedInCurrentMode();
     const hasKey = state.coachAiStatus === 'enabled';
     if (dom.coachAiBadge) {
-      const active = state.coachEnabled && hasKey;
+      const active = allowed && state.coachEnabled && hasKey;
       dom.coachAiBadge.classList.toggle('hidden', !active);
       if (active) {
         dom.coachAiBadge.textContent = t('coachAiBadge');
         dom.coachAiBadge.title = t('coachAiBadgeTitle', { model: state.coachAiModel || 'OpenAI' });
       }
+    }
+    if (dom.coachAskForm) {
+      dom.coachAskForm.classList.toggle('hidden', !allowed || !state.coachEnabled);
     }
     if (dom.btnCoachAiSettings) {
       dom.btnCoachAiSettings.classList.toggle('has-key', hasKey);
@@ -1492,6 +1500,7 @@
       renderBoard();
 
       const useOpenAI =
+        isAiCoachAllowedInCurrentMode() &&
         state.coachAiStatus === 'enabled' &&
         Date.now() >= state.coachAiBackoffUntil &&
         typeof ChessCoach.buildLLMContext === 'function';
@@ -1533,7 +1542,7 @@
 
   async function handleCoachAskSubmit(e) {
     if (e) e.preventDefault();
-    if (!dom.coachAskInput || state.coachAiThinking) return;
+    if (!isAiCoachAllowedInCurrentMode() || !dom.coachAskInput || state.coachAiThinking) return;
     const question = dom.coachAskInput.value.trim();
     if (!question) {
       showToast(t('coachAskEmptyHint'), 'warn');
@@ -2276,6 +2285,7 @@
     renderStatusCard();
 
     if (
+      isAiCoachAllowedInCurrentMode() &&
       state.coachEnabled &&
       state.coachAiStatus === 'enabled' &&
       typeof ChessCoach !== 'undefined' &&
