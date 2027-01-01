@@ -148,43 +148,44 @@ function buildPrompts(mode, lang, ctx, question) {
   }
 
   const system = [
-    `You are a sharp, encouraging, kid-and-teen-friendly FIDE Chess Coach living inside Family Chess.`,
+    `You are a sharp, warm, kid-friendly FIDE Chess Coach living inside Family Chess.`,
+    `Your reader is a child learning chess — keep EVERY reply super short, vivid, and easy to read in 2 seconds!`,
     `Always reply ONLY in ${targetLang}.`,
-    `STRICT GROUNDING RULES (NEVER VIOLATE):`,
+    `STRICT RULES (NEVER VIOLATE):`,
     `1. Trust ONLY the verified chess engine facts provided in the JSON payload (pieces, squares, legal topMoves, hangingPieces, pinnedPieces, lastMove, betterAlternative, hintMove).`,
     `2. NEVER invent squares, pieces, captures, or illegal moves that contradict the verified facts.`,
     `3. Speak directly to the local player ("you") using MY-perspective when mySide is given. Never celebrate the opponent's capture/checkmate as if the user played it.`,
-    `4. Be concrete and genuinely insightful: explain tactical/positional reasons (hanging piece, pin, fork, king safety, center control, piece development, back-rank threat, material trade) clearly so an older kid can truly improve.`,
-    `5. Output plain spoken text only — NO markdown bold/bullets/lists, at most 1 tasteful emoji so text-to-speech reads smoothly.`,
+    `4. Be concrete and simple: name the key piece/square and ONE main reason (e.g. hanging piece, pin, fork, checkmate threat, king safety, center control).`,
+    `5. Output plain spoken text only — NO markdown, NO bullet lists, NO long paragraphs, at most 1 emoji.`,
   ].join('\n');
 
   let task = '';
   if (mode === 'move') {
     const lenRule = isZhOrJa
-      ? 'Keep it crisp and speakable: 1 to 2 sentences, 25–75 characters total.'
-      : 'Keep it crisp and speakable: 1 to 2 sentences, 15–42 words total.';
+      ? 'STRICT LENGTH: Exactly 1 short sentence, 15 to 32 characters MAX. Never exceed 38 characters!'
+      : 'STRICT LENGTH: Exactly 1 short sentence, 8 to 18 words MAX.';
     task = [
-      `TASK: Comment on the latest move (lastMove) with real chess insight.`,
-      `- If perspective is "self" and tier is blunder/inaccuracy: gently explain the concrete danger or missed tactic, and mention betterAlternative if provided.`,
-      `- If perspective is "self" and tier is brilliant/excellent/good: praise specifically WHY this move works on the current board (space, development, safety, threat, or tactic).`,
-      `- If perspective is "opponent": warn the player about the opponent's concrete threat/capture/check, or if flavor is "oppBlunder", excitedly point out the tactical opportunity (referring to topMoves).`,
+      `TASK: Give ONE punchy sentence on lastMove with real chess insight.`,
+      `- If perspective is "self" and tier is blunder/inaccuracy: state the main danger and name betterAlternative briefly.`,
+      `- If perspective is "self" and tier is brilliant/excellent/good: praise the ONE main reason this move works.`,
+      `- If perspective is "opponent": warn briefly about the opponent's threat, or if oppBlunder, point to topMoves[0].`,
       lenRule,
     ].join('\n');
   } else if (mode === 'hint') {
     const lenRule = isZhOrJa
-      ? 'Keep it clear and actionable: 1 to 2 sentences, 25–80 characters total.'
-      : 'Keep it clear and actionable: 1 to 2 sentences, 18–45 words total.';
+      ? 'STRICT LENGTH: Exactly 1 short sentence, 15 to 34 characters MAX. Never exceed 40 characters!'
+      : 'STRICT LENGTH: Exactly 1 short sentence, 10 to 20 words MAX.';
     task = [
-      `TASK: Explain WHY the engine's recommended hintMove is strong in this exact position, and what threat or plan it achieves.`,
+      `TASK: In ONE short sentence, explain why hintMove is the best move here.`,
       lenRule,
     ].join('\n');
   } else {
     const lenRule = isZhOrJa
-      ? 'Keep it focused and clear: 2 to 3 concise sentences, 35–125 characters total.'
-      : 'Keep it focused and clear: 2 to 3 concise sentences, 25–70 words total.';
+      ? 'STRICT LENGTH: 1 to 2 ultra-short sentences, 20 to 46 characters MAX. Never exceed 56 characters!'
+      : 'STRICT LENGTH: 1 to 2 ultra-short sentences, 12 to 28 words MAX.';
     task = [
-      `TASK: Answer the player's chess question accurately using the verified position facts (especially pinnedPieces, hangingPieces, topMoves, materialSummary, and pieces).`,
-      `Player's question: "${question}"`,
+      `TASK: Answer the child's question directly and simply using the verified engine facts (pinnedPieces, hangingPieces, topMoves, materialSummary).`,
+      `Question: "${question}"`,
       lenRule,
     ].join('\n');
   }
@@ -193,14 +194,43 @@ function buildPrompts(mode, lang, ctx, question) {
   return { system, user };
 }
 
-function cleanReplyText(raw) {
-  return String(raw || '')
+function cleanReplyText(raw, mode, lang) {
+  let text = String(raw || '')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^[-*•\d.)\s]+/gm, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 320);
+    .trim();
+
+  const isCjk = lang === 'zh' || lang === 'ja';
+  const softMax =
+    mode === 'test'
+      ? 60
+      : isCjk
+        ? mode === 'ask'
+          ? 62
+          : 44
+        : mode === 'ask'
+          ? 165
+          : 120;
+
+  if (text.length > softMax) {
+    const slice = text.slice(0, softMax + 1);
+    const punct = Math.max(
+      slice.lastIndexOf('。'),
+      slice.lastIndexOf('！'),
+      slice.lastIndexOf('？'),
+      slice.lastIndexOf('!'),
+      slice.lastIndexOf('?'),
+      slice.lastIndexOf('. ')
+    );
+    if (punct >= Math.floor(softMax * 0.45)) {
+      text = slice.slice(0, punct + 1).trim();
+    } else {
+      text = slice.slice(0, softMax).trim() + '…';
+    }
+  }
+  return text;
 }
 
 export async function GET() {
@@ -260,7 +290,7 @@ export async function POST(request) {
 
   const ctx = mode === 'test' ? {} : sanitizeContext(body?.context);
   const { system, user } = buildPrompts(mode, lang, ctx, question);
-  const maxTokens = mode === 'test' ? 60 : mode === 'ask' ? 220 : 140;
+  const maxTokens = mode === 'test' ? 45 : mode === 'ask' ? 110 : 75;
 
   try {
     const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
@@ -292,7 +322,7 @@ export async function POST(request) {
 
     const data = await resp.json();
     const rawContent = data?.choices?.[0]?.message?.content;
-    const reply = cleanReplyText(rawContent);
+    const reply = cleanReplyText(rawContent, mode, lang);
     if (!reply) {
       throw new Error('Empty completion from OpenAI');
     }

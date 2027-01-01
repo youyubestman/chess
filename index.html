@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>亲子国际象棋 · 多语言对弈棋盘</title>
-  <link rel="stylesheet" href="css/style.css?v=20270101y">
+  <link rel="stylesheet" href="css/style.css?v=20270102a">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -187,11 +187,12 @@
             <p id="teach-status-line" class="teach-status-line" data-i18n="teachTipIdle">点选任意己方棋子，棋盘会自动标出绿格好走法与红格危险预警 ⚠️</p>
           </div>
 
-          <!-- 人机专属设置 -->
+          <!-- 人机与教学难度设置（均支持 4 档难度 + 执棋颜色） -->
           <div id="ai-options" class="ai-options hidden">
             <div class="setting-group">
               <span class="setting-label" data-i18n="aiLevelLabel">电脑难度</span>
-              <div class="segmented" id="difficulty-switcher">
+              <div class="segmented segmented-4" id="difficulty-switcher">
+                <button type="button" class="seg-btn" data-level="novice" data-i18n="levelNovice">萌新</button>
                 <button type="button" class="seg-btn" data-level="easy" data-i18n="levelEasy">入门</button>
                 <button type="button" class="seg-btn active" data-level="medium" data-i18n="levelMedium">进阶</button>
                 <button type="button" class="seg-btn" data-level="hard" data-i18n="levelHard">大师</button>
@@ -287,11 +288,19 @@
               </label>
             </div>
           </div>
-          <div class="coach-stage-wrap">
-            <div id="coach-3d-stage" class="coach-3d-stage" role="button" tabindex="0" data-i18n-title="coachStageTitle" title="点我和助教互动或再听一遍"></div>
-            <div id="coach-persona-switcher" class="coach-persona-switcher" role="group">
-              <button type="button" class="persona-btn active" data-persona="ice" data-i18n-title="coachPersonaIce" data-i18n-aria="coachPersonaIce" title="冰雪公主" aria-label="冰雪公主">❄️</button>
-              <button type="button" class="persona-btn" data-persona="snow" data-i18n-title="coachPersonaSnow" data-i18n-aria="coachPersonaSnow" title="白雪公主" aria-label="白雪公主">🍎</button>
+          <div id="coach-stage-row" class="coach-stage-row is-solo">
+            <div class="coach-stage-wrap">
+              <div id="coach-3d-stage" class="coach-3d-stage" role="button" tabindex="0" data-i18n-title="coachStageTitle" title="点我和助教互动或再听一遍"></div>
+              <div id="coach-persona-switcher" class="coach-persona-switcher" role="group">
+                <button type="button" class="persona-btn active" data-persona="ice" data-i18n-title="coachPersonaIce" data-i18n-aria="coachPersonaIce" title="冰雪公主" aria-label="冰雪公主">❄️</button>
+                <button type="button" class="persona-btn" data-persona="snow" data-i18n-title="coachPersonaSnow" data-i18n-aria="coachPersonaSnow" title="白雪公主" aria-label="白雪公主">🍎</button>
+              </div>
+            </div>
+            <div id="coach-quick-prompts" class="coach-quick-prompts hidden" role="group">
+              <button type="button" class="coach-quick-btn" data-qkey="next" data-i18n="coachQuickNext">🎯 下一步走哪？</button>
+              <button type="button" class="coach-quick-btn" data-qkey="danger" data-i18n="coachQuickDanger">⚠️ 哪里有危险？</button>
+              <button type="button" class="coach-quick-btn" data-qkey="last" data-i18n="coachQuickLast">💡 上一步咋样？</button>
+              <button type="button" class="coach-quick-btn" data-qkey="plan" data-i18n="coachQuickPlan">📊 谁占优怎么打？</button>
             </div>
           </div>
           <div id="coach-body" class="coach-body">
@@ -615,15 +624,15 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270101y"></script>
+  <script src="js/i18n.js?v=20270102a"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270101l"></script>
-  <script src="js/ai.js?v=20270101l"></script>
-  <script src="js/stockfish_adapter.js?v=20270101sf1"></script>
+  <script src="js/ai.js?v=20270102a"></script>
+  <script src="js/stockfish_adapter.js?v=20270102a"></script>
   <script src="js/coach.js?v=20270101x"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270101sf1"></script>
+  <script src="js/app.js?v=20270102a"></script>
 </body>
 </html>

@@ -10,12 +10,13 @@
   const WORKER_SCRIPT_URL = 'vendor/stockfish/stockfish-19-lite-single.js';
   const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
-  // Calibrated difficulty presets for Stockfish 19 Lite WASM (UCI_Elo range: 1320..3190, Skill Level: 0..20)
-  // Note: teach & easy use Skill Level 0-1 without UCI_LimitStrength so kids can play below the 1320 Elo floor.
+  // 4 calibrated difficulty presets for both AI Practice & Teaching Mode (UCI_Elo: 1320..3190, Skill: 0..20)
+  // Note: novice & easy disable UCI_LimitStrength so kids can play smoothly below the 1320 Elo floor.
   const LEVEL_PROFILES = {
-    teach: { limitStrength: false, elo: 1320, skill: 0, depth: 2, movetime: 120, multiPV: 1 },
-    easy: { limitStrength: false, elo: 1320, skill: 1, depth: 4, movetime: 180, multiPV: 1 },
-    medium: { limitStrength: true, elo: 1580, skill: 10, depth: 10, movetime: 450, multiPV: 1 },
+    novice: { limitStrength: false, elo: 1320, skill: 0, depth: 2, movetime: 110, multiPV: 1 },
+    teach: { limitStrength: false, elo: 1320, skill: 0, depth: 2, movetime: 110, multiPV: 1 },
+    easy: { limitStrength: false, elo: 1320, skill: 2, depth: 5, movetime: 200, multiPV: 1 },
+    medium: { limitStrength: true, elo: 1600, skill: 10, depth: 10, movetime: 450, multiPV: 1 },
     hard: { limitStrength: true, elo: 2450, skill: 20, depth: 15, movetime: 950, multiPV: 1 },
     hint: { limitStrength: false, elo: 3190, skill: 20, depth: 12, movetime: 520, multiPV: 3 },
     analyze: { limitStrength: false, elo: 3190, skill: 20, depth: 11, movetime: 380, multiPV: 3 },

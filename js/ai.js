@@ -237,7 +237,8 @@
     orderMoves(moves);
 
     const config = {
-      easy:   { depth: 1, useQ: false, jitter: 150, timeMs: 300,  blunderChance: 0.25 },
+      novice: { depth: 1, useQ: false, jitter: 210, timeMs: 220,  blunderChance: 0.40 },
+      easy:   { depth: 1, useQ: false, jitter: 120, timeMs: 300,  blunderChance: 0.18 },
       medium: { depth: 2, useQ: true,  jitter: 22,  timeMs: 700,  blunderChance: 0 },
       hard:   { depth: 3, useQ: true,  jitter: 6,   timeMs: 1400, blunderChance: 0 },
       hint:   { depth: 3, useQ: true,  jitter: 0,   timeMs: 850,  blunderChance: 0 },

@@ -12,9 +12,19 @@
   const t = (key, params) => ChessI18n.t(key, params);
 
   const LEVEL_KEYS = {
+    novice: 'levelFullNovice',
     easy: 'levelFullEasy',
     medium: 'levelFullMedium',
     hard: 'levelFullHard',
+  };
+
+  const VALID_BOT_LEVELS = ['novice', 'easy', 'medium', 'hard'];
+
+  const QUICK_PROMPT_KEYS = {
+    next: 'coachQuickNextPrompt',
+    danger: 'coachQuickDangerPrompt',
+    last: 'coachQuickLastPrompt',
+    plan: 'coachQuickPlanPrompt',
   };
 
   const state = {
@@ -22,7 +32,8 @@
     lang: ChessI18n.detectBrowserLang(),
     langUserChosen: false,
     mode: 'pvp', // 'pvp' | 'ai' | 'teach' | 'lan'
-    aiLevel: 'medium', // 'easy' | 'medium' | 'hard'
+    aiLevel: 'medium', // 'novice' | 'easy' | 'medium' | 'hard'
+    teachLevel: 'novice', // 'novice' | 'easy' | 'medium' | 'hard'
     humanColor: 'w', // used in 'ai' and 'teach' modes
     flipped: false,
     autoFlip: false,
@@ -125,8 +136,10 @@
     roundCounter: document.getElementById('round-counter'),
 
     coachCard: document.getElementById('coach-card'),
+    coachStageRow: document.getElementById('coach-stage-row'),
     coach3dStage: document.getElementById('coach-3d-stage'),
     coachPersonaSwitcher: document.getElementById('coach-persona-switcher'),
+    coachQuickPrompts: document.getElementById('coach-quick-prompts'),
     coachAiBadge: document.getElementById('coach-ai-badge'),
     coachMoodPill: document.getElementById('coach-mood-pill'),
     coachSpeechBubble: document.getElementById('coach-speech-bubble'),
@@ -379,6 +392,7 @@
         JSON.stringify({
           mode: state.mode,
           aiLevel: state.aiLevel,
+          teachLevel: state.teachLevel,
           humanColor: state.humanColor,
           flipped: state.flipped,
           timeMinutes: state.timeMinutes,
@@ -396,7 +410,8 @@
       if (!raw) return false;
       const data = JSON.parse(raw);
       if (data.mode === 'pvp' || data.mode === 'ai' || data.mode === 'teach') state.mode = data.mode;
-      if (['easy', 'medium', 'hard'].includes(data.aiLevel)) state.aiLevel = data.aiLevel;
+      if (VALID_BOT_LEVELS.includes(data.aiLevel)) state.aiLevel = data.aiLevel;
+      if (VALID_BOT_LEVELS.includes(data.teachLevel)) state.teachLevel = data.teachLevel;
       if (data.humanColor === 'w' || data.humanColor === 'b') state.humanColor = data.humanColor;
       if (typeof data.flipped === 'boolean') state.flipped = data.flipped;
       if ([0, 10, 15, 30].includes(data.timeMinutes)) state.timeMinutes = data.timeMinutes;
@@ -430,6 +445,10 @@
   // =========================================================
   // 辅助工具
   // =========================================================
+  function getActiveBotLevel() {
+    return state.mode === 'teach' ? state.teachLevel : state.aiLevel;
+  }
+
   function getDisplayName(color) {
     const side = ChessI18n.sideName(color);
     if (state.mode === 'lan') {
@@ -438,10 +457,10 @@
       return state.lan.phase === 'connected' ? side : t('waitingOpponent');
     }
     if (state.mode === 'teach' && color !== state.humanColor) {
-      return t('teachBotName');
+      return t('teachDisplayName', { level: t(LEVEL_KEYS[state.teachLevel] || LEVEL_KEYS.novice) });
     }
     if (state.mode === 'ai' && color !== state.humanColor) {
-      return t('aiDisplayName', { level: t(LEVEL_KEYS[state.aiLevel]) });
+      return t('aiDisplayName', { level: t(LEVEL_KEYS[state.aiLevel] || LEVEL_KEYS.medium) });
     }
     return state.playerNames[color] || side;
   }
@@ -1109,6 +1128,13 @@
     if (dom.coachAskForm) {
       dom.coachAskForm.classList.toggle('hidden', !allowed || !state.coachEnabled);
     }
+    const showQuick = allowed && state.coachEnabled;
+    if (dom.coachQuickPrompts) {
+      dom.coachQuickPrompts.classList.toggle('hidden', !showQuick);
+    }
+    if (dom.coachStageRow) {
+      dom.coachStageRow.classList.toggle('is-solo', !showQuick);
+    }
     if (dom.btnCoachAiSettings) {
       dom.btnCoachAiSettings.classList.toggle('has-key', hasKey);
     }
@@ -1168,8 +1194,8 @@
     const langName = langNames[state.lang] || 'English';
     const sys =
       mode === 'test'
-        ? `Reply in ${langName} with one short friendly chess greeting (under 15 words).`
-        : `You are an encouraging FIDE Chess Coach. Reply ONLY in ${langName}, plain text (no markdown), 1-2 concise sentences strictly grounded in the engine JSON facts.`;
+        ? `Reply in ${langName} with one short friendly chess greeting (under 12 words).`
+        : `You are a kid-friendly FIDE Chess Coach. Reply ONLY in ${langName}, plain text (no markdown), 1 ultra-short sentence (under 35 Chinese/Japanese chars or 20 English words) strictly grounded in the engine JSON facts so a child can read it in 2 seconds.`;
     const usr =
       mode === 'test'
         ? 'Connection check: say hello!'
@@ -1187,7 +1213,7 @@
           { role: 'user', content: usr },
         ],
         temperature: mode === 'ask' ? 0.45 : 0.65,
-        max_tokens: mode === 'ask' ? 200 : 120,
+        max_tokens: mode === 'ask' ? 105 : 75,
       }),
       signal,
     });
@@ -1419,6 +1445,11 @@
     }
     if (dom.coachAskInput) dom.coachAskInput.disabled = state.coachAiThinking;
     if (dom.btnCoachAsk) dom.btnCoachAsk.disabled = state.coachAiThinking;
+    if (dom.coachQuickPrompts) {
+      dom.coachQuickPrompts.querySelectorAll('.coach-quick-btn').forEach((btn) => {
+        btn.disabled = state.coachAiThinking;
+      });
+    }
     if (coach3D) coach3D.setVoiceEnabled(state.coachEnabled && state.coachVoiceEnabled);
 
     if (!state.coachEnabled) {
@@ -1553,13 +1584,12 @@
     }, 55);
   }
 
-  async function handleCoachAskSubmit(e) {
-    if (e) e.preventDefault();
-    if (!isAiCoachAllowedInCurrentMode() || !dom.coachAskInput || state.coachAiThinking) return;
-    const question = dom.coachAskInput.value.trim();
+  async function submitCoachQuestion(rawQuestion) {
+    if (!isAiCoachAllowedInCurrentMode() || state.coachAiThinking) return;
+    const question = String(rawQuestion || '').trim();
     if (!question) {
       showToast(t('coachAskEmptyHint'), 'warn');
-      dom.coachAskInput.focus();
+      if (dom.coachAskInput) dom.coachAskInput.focus();
       return;
     }
 
@@ -1570,7 +1600,7 @@
 
     const resetToken = state.coachToken;
     const seq = ++state.coachAiSeq;
-    dom.coachAskInput.value = '';
+    if (dom.coachAskInput) dom.coachAskInput.value = '';
     state.coachAiThinking = true;
     state.coachCustomReply = {
       text: t('coachThinking'),
@@ -1652,6 +1682,12 @@
     }
   }
 
+  function handleCoachAskSubmit(e) {
+    if (e) e.preventDefault();
+    if (!dom.coachAskInput) return;
+    submitCoachQuestion(dom.coachAskInput.value);
+  }
+
   function renderTeachStatus() {
     if (!dom.teachStatusLine) return;
     if (state.mode !== 'teach') return;
@@ -1711,7 +1747,9 @@
     }
 
     // Mode & settings visual sync
-    dom.aiOptions.classList.toggle('hidden', state.mode !== 'ai');
+    const isBotMode = state.mode === 'ai' || state.mode === 'teach';
+    const activeBotLevel = getActiveBotLevel();
+    dom.aiOptions.classList.toggle('hidden', !isBotMode);
     if (dom.teachOptions) dom.teachOptions.classList.toggle('hidden', state.mode !== 'teach');
     dom.autoFlipWrap.classList.toggle('hidden', state.mode !== 'pvp');
     renderTeachStatus();
@@ -1720,7 +1758,7 @@
       btn.classList.toggle('active', btn.dataset.mode === state.mode);
     });
     dom.difficultySwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.level === state.aiLevel);
+      btn.classList.toggle('active', btn.dataset.level === activeBotLevel);
     });
     dom.humanColorSwitcher.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.color === state.humanColor);
@@ -1917,9 +1955,10 @@
     renderStatusCard();
     renderControls();
 
-    const sfLevel = state.mode === 'teach' ? 'teach' : state.aiLevel;
-    const fallbackLevel = state.mode === 'teach' ? 'easy' : state.aiLevel;
-    const minDelay = sfLevel === 'teach' || sfLevel === 'easy' ? 360 : 380;
+    const activeLevel = getActiveBotLevel();
+    const sfLevel = activeLevel;
+    const fallbackLevel = activeLevel;
+    const minDelay = activeLevel === 'novice' || activeLevel === 'easy' ? 350 : 380;
     const startedAt = Date.now();
     const snapshot = state.engine.clone();
 
@@ -4124,11 +4163,17 @@
       }
     });
 
-    // AI difficulty switch
+    // AI & Teaching difficulty switch (4 levels: novice / easy / medium / hard)
     dom.difficultySwitcher.addEventListener('click', (e) => {
       const btn = e.target.closest('.seg-btn');
-      if (!btn || btn.dataset.level === state.aiLevel) return;
-      state.aiLevel = btn.dataset.level;
+      if (!btn || !VALID_BOT_LEVELS.includes(btn.dataset.level)) return;
+      const nextLevel = btn.dataset.level;
+      if (nextLevel === getActiveBotLevel()) return;
+      if (state.mode === 'teach') {
+        state.teachLevel = nextLevel;
+      } else {
+        state.aiLevel = nextLevel;
+      }
       saveGameState();
       renderPlayerBars();
       renderControls();
@@ -4249,6 +4294,15 @@
 
     if (dom.coachAskForm) {
       dom.coachAskForm.addEventListener('submit', handleCoachAskSubmit);
+    }
+    if (dom.coachQuickPrompts) {
+      dom.coachQuickPrompts.addEventListener('click', (e) => {
+        const btn = e.target.closest('.coach-quick-btn');
+        if (!btn || btn.disabled) return;
+        const promptKey = QUICK_PROMPT_KEYS[btn.dataset.qkey];
+        if (!promptKey) return;
+        submitCoachQuestion(t(promptKey));
+      });
     }
     if (dom.btnCoachAiSettings) {
       dom.btnCoachAiSettings.addEventListener('click', openAiSettingsModal);
