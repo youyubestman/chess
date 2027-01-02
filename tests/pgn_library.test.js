@@ -115,4 +115,105 @@ for (const style of ['opening', 'tactical', 'balanced']) {
   assert.equal(sim.toFEN(), gen.finalFen);
 }
 
-console.log('PASS tests/pgn_library.test.js (12 classic games × 6 langs, multi-PGN/SAN/UCI/FEN parser, custom FEN & 3 random generators)');
+// 5. Daily Play-Time Statistics & Analysis Engine
+{
+  const nowLocal = new Date(2027, 0, 10, 15, 0, 0).getTime(); // 2027-01-10 15:00 local
+  const dayStart = (day, h = 10, m = 0) => new Date(2027, 0, day, h, m, 0).getTime();
+
+  const sampleRecords = [
+    // Today (Jan 10): 2 self games (teach 6m + ai 4m), one with AI cost
+    {
+      id: 'g1',
+      source: 'self',
+      gameMode: 'teach',
+      completed: true,
+      result: '1-0',
+      startedAt: dayStart(10, 9, 0),
+      endedAt: dayStart(10, 9, 6),
+      activeDurationMs: 360000,
+      dailyActiveMs: { '2027-01-10': 360000 },
+      moves: new Array(24).fill({}),
+      aiUsage: { calls: 3, totalTokens: 2100, costUsd: 0.0042 },
+    },
+    {
+      id: 'g2',
+      source: 'self',
+      gameMode: 'ai',
+      completed: false,
+      result: '*',
+      startedAt: dayStart(10, 14, 0),
+      updatedAt: dayStart(10, 14, 4),
+      dailyActiveMs: { '2027-01-10': 240000 },
+      moves: new Array(12).fill({}),
+    },
+    // Multi-day resumed game: started Jan 8 (3m), resumed & finished Jan 9 (7m) -> 10m total across 2 days!
+    {
+      id: 'g3',
+      source: 'self',
+      gameMode: 'pvp',
+      completed: true,
+      result: '0-1',
+      startedAt: dayStart(8, 20, 0),
+      endedAt: dayStart(9, 10, 7),
+      activeDurationMs: 600000,
+      dailyActiveMs: { '2027-01-08': 180000, '2027-01-09': 420000 },
+      moves: new Array(30).fill({}),
+    },
+    // Legacy record on Jan 5 (5 days ago) without activeDurationMs, left open 12 hours on 4 moves -> must cap!
+    {
+      id: 'g4_legacy',
+      source: 'self',
+      gameMode: 'teach',
+      completed: true,
+      result: '1-0',
+      startedAt: dayStart(5, 8, 0),
+      endedAt: dayStart(5, 20, 0), // 12h overnight gap
+      moves: new Array(4).fill({}), // maxSane = 4 * 180_000 = 720_000 (12m), NOT 12 hours!
+    },
+    // Imported classic game on Jan 10 -> MUST be excluded by default
+    {
+      id: 'g5_import',
+      source: 'classic',
+      completed: true,
+      result: '1-0',
+      startedAt: dayStart(10, 11, 0),
+      endedAt: dayStart(10, 11, 30),
+      moves: new Array(33).fill({}),
+    },
+  ];
+
+  // Legacy overnight idle guard check
+  const legDur = ChessPGNLibrary.estimateRecordDuration(sampleRecords[3]);
+  assert.equal(legDur.totalMs, 720000, `Legacy 12h overnight gap must be capped at 12m, got ${legDur.totalMs}`);
+
+  // Record date matching on multi-day game
+  assert.equal(ChessPGNLibrary.recordMatchesDateKey(sampleRecords[2], '2027-01-08'), true);
+  assert.equal(ChessPGNLibrary.recordMatchesDateKey(sampleRecords[2], '2027-01-09'), true);
+  assert.equal(ChessPGNLibrary.recordMatchesDateKey(sampleRecords[2], '2027-01-10'), false);
+
+  // 7-day range (Jan 4 .. Jan 10), self-played only
+  const st7 = ChessPGNLibrary.analyzeDailyPlayStats(sampleRecords, { range: '7d', includeExternal: false, now: nowLocal });
+  assert.equal(st7.days.length, 7);
+  assert.equal(st7.todayKey, '2027-01-10');
+  assert.equal(st7.summary.todayDurationMs, 600000); // 6m + 4m = 10m (excludes 30m classic import!)
+  assert.equal(st7.summary.todayGames, 2);
+  assert.equal(st7.summary.totalGames, 4); // g1, g2, g3, g4_legacy
+  assert.equal(st7.summary.completedGames, 3);
+  assert.equal(st7.summary.activeDays, 4); // Jan 5, Jan 8, Jan 9, Jan 10
+  assert.equal(st7.summary.currentStreakDays, 3); // Jan 8, Jan 9, Jan 10 consecutive!
+  assert.equal(st7.summary.bestStreakDays, 3);
+  assert.equal(st7.summary.totalDurationMs, 600000 + 600000 + 720000); // 1,920,000 ms (32 min)
+  assert.equal(st7.summary.peakDay.dateKey, '2027-01-05'); // 12m > 10m
+  assert.equal(st7.summary.totalAiTokens, 2100);
+  assert.ok(Math.abs(st7.summary.totalAiCostUsd - 0.0042) < 1e-8);
+  assert.equal(st7.modeBreakdown.teach.games, 2);
+  assert.equal(st7.modeBreakdown.pvp.durationMs, 600000);
+  assert.equal(st7.activeDayList[0].dateKey, '2027-01-10'); // newest first
+
+  // Include external toggle adds the 30m imported classic game
+  const stInc = ChessPGNLibrary.analyzeDailyPlayStats(sampleRecords, { range: '7d', includeExternal: true, now: nowLocal });
+  assert.equal(stInc.summary.totalGames, 5);
+  assert.equal(stInc.summary.todayDurationMs, 600000 + 1800000);
+}
+
+console.log('PASS tests/pgn_library.test.js (12 classic games × 6 langs, PGN/FEN parser, random generators, daily play-time analytics)');

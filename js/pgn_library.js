@@ -887,9 +887,368 @@
     return map[lang] || map.en || map.zh || '';
   }
 
+  // =========================================================
+  // Daily Play-Time Statistics & Analysis Engine (Pure UMD)
+  // =========================================================
+  const MAX_SINGLE_MOVE_GAP_MS = 5 * 60 * 1000; // 5 min cap prevents overnight idle inflation
+
+  function toLocalDateKey(tsOrDate) {
+    let d;
+    if (tsOrDate instanceof Date) {
+      d = tsOrDate;
+    } else if (typeof tsOrDate === 'number' && Number.isFinite(tsOrDate) && tsOrDate > 0) {
+      d = new Date(tsOrDate);
+    } else if (typeof tsOrDate === 'string') {
+      const m = tsOrDate.trim().match(/^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
+      if (m) {
+        return `${m[1]}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+      }
+      const parsed = Date.parse(tsOrDate);
+      d = Number.isFinite(parsed) ? new Date(parsed) : new Date();
+    } else {
+      d = new Date();
+    }
+    if (Number.isNaN(d.getTime())) d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function parseDateKeyToLocalDate(dateKey) {
+    const m = String(dateKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return new Date();
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  }
+
+  function addLocalDays(dateKey, deltaDays) {
+    const d = parseDateKeyToLocalDate(dateKey);
+    d.setDate(d.getDate() + (Number(deltaDays) || 0));
+    return toLocalDateKey(d);
+  }
+
+  function diffDateKeysDays(earlierKey, laterKey) {
+    const a = parseDateKeyToLocalDate(earlierKey);
+    const b = parseDateKeyToLocalDate(laterKey);
+    return Math.round((b.getTime() - a.getTime()) / 86400000);
+  }
+
+  function isSelfPlayedRecord(rec) {
+    if (!rec || typeof rec !== 'object') return false;
+    return !rec.source || rec.source === 'self' || rec.source === 'saved';
+  }
+
+  function isCompletedRecord(rec) {
+    if (!rec || typeof rec !== 'object') return false;
+    if (typeof rec.completed === 'boolean') return rec.completed;
+    return rec.result === '1-0' || rec.result === '0-1' || rec.result === '1/2-1/2';
+  }
+
+  function normalizeModeKey(gameMode) {
+    if (gameMode === 'teach' || gameMode === 'ai' || gameMode === 'pvp' || gameMode === 'lan') {
+      return gameMode;
+    }
+    return 'other';
+  }
+
+  /**
+   * Computes exact or safely-bounded active play duration for a saved game record,
+   * split by local calendar day (`YYYY-MM-DD -> ms`) so multi-day resumed games
+   * attribute each day's practice time accurately.
+   */
+  function estimateRecordDuration(rec) {
+    const empty = { totalMs: 0, dailyMsMap: {}, primaryDateKey: '' };
+    if (!rec || typeof rec !== 'object') return empty;
+
+    const startTs = Number(rec.startedAt) || Number(rec.updatedAt) || 0;
+    const endTs = Number(rec.endedAt) || Number(rec.updatedAt) || startTs;
+    let primaryDateKey = startTs > 0 ? toLocalDateKey(startTs) : '';
+    if (!primaryDateKey && rec.date) {
+      const m = String(rec.date).trim().match(/^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
+      if (m) primaryDateKey = `${m[1]}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+    }
+
+    // 1. Exact per-day active duration buckets (recorded live on move/resume)
+    if (rec.dailyActiveMs && typeof rec.dailyActiveMs === 'object') {
+      const dailyMsMap = {};
+      let totalMs = 0;
+      const keys = Object.keys(rec.dailyActiveMs);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+        const v = Math.max(0, Math.round(Number(rec.dailyActiveMs[k]) || 0));
+        if (v > 0) {
+          dailyMsMap[k] = v;
+          totalMs += v;
+        }
+      }
+      if (totalMs > 0) {
+        if (!primaryDateKey) primaryDateKey = Object.keys(dailyMsMap).sort()[0];
+        return { totalMs, dailyMsMap, primaryDateKey };
+      }
+    }
+
+    // 2. Single-game active duration field
+    const activeMs = Math.round(Number(rec.activeDurationMs) || 0);
+    if (activeMs > 0 && primaryDateKey) {
+      return { totalMs: activeMs, dailyMsMap: { [primaryDateKey]: activeMs }, primaryDateKey };
+    }
+
+    // 3. Backward-compatible wall-clock calculation for legacy records (with overnight-idle guard)
+    if (!primaryDateKey) return empty;
+    const movesLen = Array.isArray(rec.moves) ? rec.moves.length : 0;
+    const rawSpan = startTs > 0 && endTs >= startTs ? endTs - startTs : 0;
+    const maxSaneMs = Math.max(300000, movesLen * 180000); // Cap at >= 5 min or 3 min/ply
+    let safeMs = 0;
+    if (rawSpan > 0) {
+      safeMs = Math.min(rawSpan, maxSaneMs);
+    } else if (movesLen > 0) {
+      safeMs = movesLen * 4000;
+    }
+    const dailyMsMap = safeMs > 0 ? { [primaryDateKey]: safeMs } : {};
+    return { totalMs: safeMs, dailyMsMap, primaryDateKey };
+  }
+
+  function recordMatchesDateKey(rec, dateKey) {
+    if (!rec || !dateKey) return false;
+    const dur = estimateRecordDuration(rec);
+    if (dur.dailyMsMap && dur.dailyMsMap[dateKey] > 0) return true;
+    return dur.primaryDateKey === dateKey;
+  }
+
+  function analyzeDailyPlayStats(records, options) {
+    const opts = options || {};
+    const validRanges = ['7d', '14d', '30d', 'all'];
+    const range = validRanges.includes(opts.range) ? opts.range : '7d';
+    const includeExternal = Boolean(opts.includeExternal);
+    const nowTs = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
+    const todayKey = toLocalDateKey(nowTs);
+    const yesterdayKey = addLocalDays(todayKey, -1);
+
+    const sourceList = Array.isArray(records) ? records : [];
+    const filtered = includeExternal ? sourceList : sourceList.filter(isSelfPlayedRecord);
+
+    const allDaysMap = Object.create(null);
+    const ensureDay = (dk) => {
+      if (!allDaysMap[dk]) {
+        const dObj = parseDateKeyToLocalDate(dk);
+        allDaysMap[dk] = {
+          dateKey: dk,
+          label: dk.slice(5),
+          weekday: dObj.getDay(),
+          isToday: dk === todayKey,
+          durationMs: 0,
+          games: 0,
+          completed: 0,
+          moves: 0,
+          modes: { teach: 0, ai: 0, pvp: 0, lan: 0, other: 0 },
+          modeDurationMs: { teach: 0, ai: 0, pvp: 0, lan: 0, other: 0 },
+          aiCostUsd: 0,
+          aiTokens: 0,
+          recordIds: [],
+        };
+      }
+      return allDaysMap[dk];
+    };
+
+    for (let i = 0; i < filtered.length; i++) {
+      const rec = filtered[i];
+      if (!rec || typeof rec !== 'object') continue;
+      const dur = estimateRecordDuration(rec);
+      const primaryKey = dur.primaryDateKey;
+      if (!primaryKey) continue;
+
+      const modeKey = normalizeModeKey(rec.gameMode);
+      const movesLen = Array.isArray(rec.moves) ? rec.moves.length : 0;
+      const done = isCompletedRecord(rec);
+      const aiCost = rec.aiUsage && Number.isFinite(Number(rec.aiUsage.costUsd)) ? Math.max(0, Number(rec.aiUsage.costUsd)) : 0;
+      const aiTok = rec.aiUsage && Number.isFinite(Number(rec.aiUsage.totalTokens)) ? Math.max(0, Math.round(Number(rec.aiUsage.totalTokens))) : 0;
+
+      // Attribute game count, moves, completion & AI spend to the game's primary date
+      const pBucket = ensureDay(primaryKey);
+      pBucket.games += 1;
+      if (done) pBucket.completed += 1;
+      pBucket.moves += movesLen;
+      pBucket.modes[modeKey] += 1;
+      pBucket.aiCostUsd = Number((pBucket.aiCostUsd + aiCost).toFixed(8));
+      pBucket.aiTokens += aiTok;
+      if (rec.id && !pBucket.recordIds.includes(rec.id)) {
+        pBucket.recordIds.push(rec.id);
+      }
+
+      // Attribute play duration across the exact day(s) played
+      const dayKeys = Object.keys(dur.dailyMsMap);
+      for (let j = 0; j < dayKeys.length; j++) {
+        const dk = dayKeys[j];
+        const ms = dur.dailyMsMap[dk] || 0;
+        if (ms <= 0) continue;
+        const b = ensureDay(dk);
+        b.durationMs += ms;
+        b.modeDurationMs[modeKey] += ms;
+        if (rec.id && !b.recordIds.includes(rec.id)) {
+          b.recordIds.push(rec.id);
+        }
+      }
+    }
+
+    // All-time streaks across active dates (games > 0 or durationMs > 0)
+    const allActiveKeys = Object.keys(allDaysMap)
+      .filter((dk) => allDaysMap[dk].games > 0 || allDaysMap[dk].durationMs > 0)
+      .sort();
+    const activeSet = new Set(allActiveKeys);
+
+    let bestStreakDays = 0;
+    let runStreak = 0;
+    let prevKey = '';
+    for (let i = 0; i < allActiveKeys.length; i++) {
+      const dk = allActiveKeys[i];
+      if (prevKey && diffDateKeysDays(prevKey, dk) === 1) {
+        runStreak += 1;
+      } else {
+        runStreak = 1;
+      }
+      if (runStreak > bestStreakDays) bestStreakDays = runStreak;
+      prevKey = dk;
+    }
+
+    let currentStreakDays = 0;
+    let cursor = activeSet.has(todayKey) ? todayKey : activeSet.has(yesterdayKey) ? yesterdayKey : '';
+    while (cursor && activeSet.has(cursor)) {
+      currentStreakDays += 1;
+      cursor = addLocalDays(cursor, -1);
+    }
+
+    // Build chronological timeline for the selected range
+    let timelineKeys = [];
+    if (range === '7d' || range === '14d' || range === '30d') {
+      const span = range === '7d' ? 7 : range === '14d' ? 14 : 30;
+      for (let offset = -(span - 1); offset <= 0; offset++) {
+        timelineKeys.push(addLocalDays(todayKey, offset));
+      }
+    } else {
+      // 'all'
+      if (allActiveKeys.length === 0) {
+        for (let offset = -6; offset <= 0; offset++) {
+          timelineKeys.push(addLocalDays(todayKey, offset));
+        }
+      } else {
+        const earliest = allActiveKeys[0];
+        const latest = allActiveKeys[allActiveKeys.length - 1] > todayKey ? allActiveKeys[allActiveKeys.length - 1] : todayKey;
+        const totalSpan = diffDateKeysDays(earliest, latest) + 1;
+        if (totalSpan <= 45) {
+          const paddedStart = totalSpan < 7 ? addLocalDays(latest, -6) : earliest;
+          const spanDays = diffDateKeysDays(paddedStart, latest) + 1;
+          for (let i = 0; i < spanDays; i++) {
+            timelineKeys.push(addLocalDays(paddedStart, i));
+          }
+        } else {
+          // Very wide historical span: keep all active days + today chronologically
+          const set = new Set(allActiveKeys);
+          set.add(todayKey);
+          timelineKeys = Array.from(set).sort();
+        }
+      }
+    }
+
+    const days = timelineKeys.map((dk) => {
+      if (allDaysMap[dk]) return allDaysMap[dk];
+      const dObj = parseDateKeyToLocalDate(dk);
+      return {
+        dateKey: dk,
+        label: dk.slice(5),
+        weekday: dObj.getDay(),
+        isToday: dk === todayKey,
+        durationMs: 0,
+        games: 0,
+        completed: 0,
+        moves: 0,
+        modes: { teach: 0, ai: 0, pvp: 0, lan: 0, other: 0 },
+        modeDurationMs: { teach: 0, ai: 0, pvp: 0, lan: 0, other: 0 },
+        aiCostUsd: 0,
+        aiTokens: 0,
+        recordIds: [],
+      };
+    });
+
+    const modeBreakdown = {
+      teach: { games: 0, durationMs: 0 },
+      ai: { games: 0, durationMs: 0 },
+      pvp: { games: 0, durationMs: 0 },
+      lan: { games: 0, durationMs: 0 },
+      other: { games: 0, durationMs: 0 },
+    };
+
+    let totalDurationMs = 0;
+    let totalGames = 0;
+    let completedGames = 0;
+    let totalMoves = 0;
+    let activeDays = 0;
+    let peakDay = null;
+    let totalAiCostUsd = 0;
+    let totalAiTokens = 0;
+
+    for (let i = 0; i < days.length; i++) {
+      const d = days[i];
+      totalDurationMs += d.durationMs;
+      totalGames += d.games;
+      completedGames += d.completed;
+      totalMoves += d.moves;
+      totalAiCostUsd = Number((totalAiCostUsd + d.aiCostUsd).toFixed(8));
+      totalAiTokens += d.aiTokens;
+      if (d.games > 0 || d.durationMs > 0) {
+        activeDays += 1;
+        if (!peakDay || d.durationMs > peakDay.durationMs || (d.durationMs === peakDay.durationMs && d.games > peakDay.games)) {
+          peakDay = { dateKey: d.dateKey, label: d.label, durationMs: d.durationMs, games: d.games };
+        }
+      }
+      const mKeys = ['teach', 'ai', 'pvp', 'lan', 'other'];
+      for (let m = 0; m < mKeys.length; m++) {
+        const mk = mKeys[m];
+        modeBreakdown[mk].games += d.modes[mk] || 0;
+        modeBreakdown[mk].durationMs += d.modeDurationMs[mk] || 0;
+      }
+    }
+
+    const todayBucket = allDaysMap[todayKey];
+    const todayDurationMs = todayBucket ? todayBucket.durationMs : 0;
+    const todayGames = todayBucket ? todayBucket.games : 0;
+    const avgDailyMs = activeDays > 0 ? Math.round(totalDurationMs / activeDays) : 0;
+    const avgGameMs = totalGames > 0 ? Math.round(totalDurationMs / totalGames) : 0;
+    const activeDayList = days
+      .filter((d) => d.games > 0 || d.durationMs > 0)
+      .slice()
+      .reverse();
+
+    return {
+      range,
+      includeExternal,
+      todayKey,
+      summary: {
+        totalDurationMs,
+        todayDurationMs,
+        todayGames,
+        totalGames,
+        completedGames,
+        totalMoves,
+        activeDays,
+        avgDailyMs,
+        avgGameMs,
+        currentStreakDays,
+        bestStreakDays,
+        peakDay,
+        totalAiCostUsd,
+        totalAiTokens,
+      },
+      modeBreakdown,
+      days,
+      activeDayList,
+    };
+  }
+
   const ChessPGNLibrary = {
     CLASSIC_CATEGORIES,
     CLASSIC_GAMES,
+    MAX_SINGLE_MOVE_GAP_MS,
     looksLikeFEN,
     validateCustomFEN,
     parsePGN,
@@ -898,6 +1257,12 @@
     buildPGN,
     generateRandomGame,
     getClassicText,
+    toLocalDateKey,
+    addLocalDays,
+    isSelfPlayedRecord,
+    estimateRecordDuration,
+    recordMatchesDateKey,
+    analyzeDailyPlayStats,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

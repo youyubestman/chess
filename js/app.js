@@ -139,6 +139,9 @@
     gameOrigin: 'self', // 'self' | 'import' | 'classic' | 'custom' | 'random'
     gameStartedAt: null,
     gameEndedAt: null,
+    gameActiveMs: 0,
+    gameLastActivityAt: null,
+    gameDailyActiveMs: {},
     liveEloCache: { sig: '', data: null },
     eloSfToken: 0,
     autoSavedGameSig: '',
@@ -147,6 +150,10 @@
       tab: 'records',
       search: '',
       originFilter: 'all', // 'all' | 'self' | 'external'
+      dateFilter: '', // optional YYYY-MM-DD filter jumped from Daily Stats
+      statsRange: '7d', // '7d' | '14d' | '30d' | 'all'
+      statsIncludeExternal: false,
+      statsSelectedDate: '',
       classicCategory: 'all',
       classicEloCache: Object.create(null),
       classicEloBackfillTimer: null,
@@ -381,6 +388,7 @@
 
     moveHistory: document.getElementById('move-history'),
     gameOriginPill: document.getElementById('game-origin-pill'),
+    btnHistoryStats: document.getElementById('btn-history-stats'),
     moveCountBadge: document.getElementById('move-count-badge'),
     btnHistoryImport: document.getElementById('btn-history-import'),
     btnHistoryLibrary: document.getElementById('btn-history-library'),
@@ -405,11 +413,21 @@
     btnPgnModalClose: document.getElementById('btn-pgn-modal-close'),
     pgnTabRecordsCount: document.getElementById('pgn-tab-records-count'),
     pgnPanelRecords: document.getElementById('pgn-panel-records'),
+    pgnPanelStats: document.getElementById('pgn-panel-stats'),
     pgnPanelClassics: document.getElementById('pgn-panel-classics'),
     pgnPanelImport: document.getElementById('pgn-panel-import'),
     pgnPanelCustom: document.getElementById('pgn-panel-custom'),
     pgnSearchInput: document.getElementById('pgn-search-input'),
     pgnOriginFilters: document.getElementById('pgn-origin-filters'),
+    pgnDateFilterBanner: document.getElementById('pgn-date-filter-banner'),
+    pgnDateFilterLabel: document.getElementById('pgn-date-filter-label'),
+    btnPgnClearDate: document.getElementById('btn-pgn-clear-date'),
+    statsRangeChips: document.getElementById('stats-range-chips'),
+    statsIncludeExternal: document.getElementById('stats-include-external'),
+    statsKpiGrid: document.getElementById('stats-kpi-grid'),
+    statsChartCard: document.getElementById('stats-chart-card'),
+    statsModeCard: document.getElementById('stats-mode-card'),
+    statsDailySection: document.getElementById('stats-daily-section'),
     btnPgnSaveCurrent: document.getElementById('btn-pgn-save-current'),
     btnPgnNewCustom: document.getElementById('btn-pgn-new-custom'),
     btnPgnExportAll: document.getElementById('btn-pgn-export-all'),
@@ -667,6 +685,8 @@
           gameOrigin: state.gameOrigin || 'self',
           gameStartedAt: state.gameStartedAt || null,
           gameEndedAt: state.gameEndedAt || null,
+          activeDurationMs: state.gameActiveMs || 0,
+          dailyActiveMs: cloneDailyActiveMap(state.gameDailyActiveMs),
           activeId: state.pgn.activeId || null,
           activeTitle: state.pgn.activeTitle || '',
           aiUsage:
@@ -714,6 +734,9 @@
       }
       state.gameStartedAt = Number.isFinite(Number(data.gameStartedAt)) ? Number(data.gameStartedAt) : null;
       state.gameEndedAt = Number.isFinite(Number(data.gameEndedAt)) ? Number(data.gameEndedAt) : null;
+      state.gameActiveMs = Number.isFinite(Number(data.activeDurationMs)) ? Math.max(0, Math.round(Number(data.activeDurationMs))) : 0;
+      state.gameDailyActiveMs = cloneDailyActiveMap(data.dailyActiveMs);
+      state.gameLastActivityAt = state.engine && data.moves && data.moves.length > 0 ? Date.now() : null;
       state.gameAiUsage =
         data.aiUsage && typeof ChessCoach !== 'undefined' && ChessCoach.cloneAiUsage
           ? ChessCoach.cloneAiUsage(data.aiUsage)
@@ -4156,11 +4179,13 @@
         ChessSound.playMove();
       }
 
+      const nowMoveTs = Date.now();
       if (!state.gameStartedAt) {
-        state.gameStartedAt = Date.now();
+        state.gameStartedAt = nowMoveTs;
       }
+      touchGameActiveTime(nowMoveTs);
       if (status.isOver && !state.gameEndedAt) {
-        state.gameEndedAt = Date.now();
+        state.gameEndedAt = nowMoveTs;
       }
 
       // Auto-flip in 2-player face-to-face mode
@@ -4700,8 +4725,10 @@
     `;
 
     // Estimate both players' performance Elo at the end of every game
-    if (!state.gameStartedAt) state.gameStartedAt = Date.now();
-    if (!state.gameEndedAt) state.gameEndedAt = Date.now();
+    const endNow = Date.now();
+    if (!state.gameStartedAt) state.gameStartedAt = endNow;
+    touchGameActiveTime(endNow);
+    if (!state.gameEndedAt) state.gameEndedAt = endNow;
     const sig = getLiveEloSignature();
     const elo = computeLiveGameElo();
     const autoSaved = autoArchiveFinishedGame(elo);
@@ -4771,6 +4798,9 @@
     state.gameOrigin = 'self';
     state.gameStartedAt = null;
     state.gameEndedAt = null;
+    state.gameActiveMs = 0;
+    state.gameLastActivityAt = null;
+    state.gameDailyActiveMs = {};
     state.liveEloCache = { sig: '', data: null };
     state.eloSfToken++;
     state.autoSavedGameSig = '';
@@ -7466,6 +7496,65 @@
     return `${hh}:${min}:${ss}`;
   }
 
+  function cloneDailyActiveMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    const keys = Object.keys(raw);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+      const v = Math.max(0, Math.round(Number(raw[k]) || 0));
+      if (v > 0) out[k] = v;
+    }
+    return out;
+  }
+
+  function touchGameActiveTime(nowTs) {
+    const now = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+    const maxGap =
+      typeof ChessPGNLibrary !== 'undefined' && ChessPGNLibrary.MAX_SINGLE_MOVE_GAP_MS
+        ? ChessPGNLibrary.MAX_SINGLE_MOVE_GAP_MS
+        : 5 * 60 * 1000;
+    const dateKey =
+      typeof ChessPGNLibrary !== 'undefined' && ChessPGNLibrary.toLocalDateKey
+        ? ChessPGNLibrary.toLocalDateKey(now)
+        : formatDateTime(now).slice(0, 10);
+
+    let delta = 0;
+    if (state.gameLastActivityAt) {
+      delta = Math.max(0, Math.min(now - state.gameLastActivityAt, maxGap));
+    } else if (state.gameStartedAt && now > state.gameStartedAt) {
+      delta = Math.max(1000, Math.min(now - state.gameStartedAt, 15000));
+    } else {
+      delta = 1000;
+    }
+
+    if (delta > 0) {
+      state.gameActiveMs = (Number(state.gameActiveMs) || 0) + delta;
+      if (!state.gameDailyActiveMs || typeof state.gameDailyActiveMs !== 'object') {
+        state.gameDailyActiveMs = {};
+      }
+      state.gameDailyActiveMs[dateKey] = (Number(state.gameDailyActiveMs[dateKey]) || 0) + delta;
+    }
+    state.gameLastActivityAt = now;
+  }
+
+  function formatPlayDuration(rawMs, compact) {
+    const totalSec = Math.max(0, Math.round((Number(rawMs) || 0) / 1000));
+    if (totalSec === 0) return t('statsDurSec', { s: 0 });
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (h > 0) {
+      return m > 0 ? t('statsDurHourMin', { h, m }) : t('statsDurHour', { h });
+    }
+    if (m > 0) {
+      if (compact || s === 0) return t('statsDurMin', { m });
+      return t('statsDurMinSec', { m, s });
+    }
+    return t('statsDurSec', { s });
+  }
+
   function isRecordCompleted(rec) {
     if (!rec) return false;
     if (typeof rec.completed === 'boolean') return rec.completed;
@@ -7534,6 +7623,10 @@
       if (snap.botElo) existing.botElo = snap.botElo;
       if (!existing.startedAt) existing.startedAt = snap.startedAt;
       existing.endedAt = snap.completed ? existing.endedAt || snap.endedAt || Date.now() : null;
+      if (snap.activeDurationMs > 0) existing.activeDurationMs = snap.activeDurationMs;
+      if (snap.dailyActiveMs && Object.keys(snap.dailyActiveMs).length > 0) {
+        existing.dailyActiveMs = snap.dailyActiveMs;
+      }
       const keepExistingSf =
         !eloData &&
         existing.eloEstimate &&
@@ -7619,7 +7712,7 @@
   }
 
   function switchPgnTab(tab) {
-    const valid = ['records', 'classics', 'import', 'custom'];
+    const valid = ['records', 'stats', 'classics', 'import', 'custom'];
     const next = valid.includes(tab) ? tab : 'records';
     state.pgn.tab = next;
 
@@ -7631,11 +7724,13 @@
       });
     }
     if (dom.pgnPanelRecords) dom.pgnPanelRecords.classList.toggle('hidden', next !== 'records');
+    if (dom.pgnPanelStats) dom.pgnPanelStats.classList.toggle('hidden', next !== 'stats');
     if (dom.pgnPanelClassics) dom.pgnPanelClassics.classList.toggle('hidden', next !== 'classics');
     if (dom.pgnPanelImport) dom.pgnPanelImport.classList.toggle('hidden', next !== 'import');
     if (dom.pgnPanelCustom) dom.pgnPanelCustom.classList.toggle('hidden', next !== 'custom');
 
     if (next === 'records') renderPgnRecordsList();
+    else if (next === 'stats') renderDailyStatsPanel();
     else if (next === 'classics') renderPgnClassicsList();
     else if (next === 'custom' && state.pgn.setupOpen) {
       renderSetupPalette();
@@ -7672,6 +7767,13 @@
     const loadedOver = eng.getGameStatus().isOver || isRecordCompleted(gameObj);
     state.gameStartedAt = Number(gameObj.startedAt) || Date.now();
     state.gameEndedAt = loadedOver ? Number(gameObj.endedAt) || Date.now() : null;
+    const loadedDur =
+      typeof ChessPGNLibrary !== 'undefined' && ChessPGNLibrary.estimateRecordDuration
+        ? ChessPGNLibrary.estimateRecordDuration(gameObj)
+        : { totalMs: 0, dailyMsMap: {} };
+    state.gameActiveMs = loadedDur.totalMs || 0;
+    state.gameDailyActiveMs = cloneDailyActiveMap(loadedDur.dailyMsMap);
+    state.gameLastActivityAt = loadedOver ? null : Date.now();
     state.liveEloCache = { sig: '', data: null };
     state.eloSfToken++;
     state.autoSavedGameSig = '';
@@ -7755,6 +7857,8 @@
       date: todayDateStr(),
       startedAt,
       endedAt,
+      activeDurationMs: Math.max(0, Math.round(Number(state.gameActiveMs) || 0)),
+      dailyActiveMs: cloneDailyActiveMap(state.gameDailyActiveMs),
       note: '',
       source,
       gameMode: source === 'self' ? state.mode : undefined,
@@ -7783,6 +7887,10 @@
       existing.completed = snap.completed;
       if (!existing.startedAt) existing.startedAt = snap.startedAt;
       existing.endedAt = snap.completed ? existing.endedAt || snap.endedAt || Date.now() : null;
+      if (snap.activeDurationMs > 0) existing.activeDurationMs = snap.activeDurationMs;
+      if (snap.dailyActiveMs && Object.keys(snap.dailyActiveMs).length > 0) {
+        existing.dailyActiveMs = snap.dailyActiveMs;
+      }
       existing.eloEstimate = snap.eloEstimate;
       if (snap.aiUsage) existing.aiUsage = snap.aiUsage;
       existing.updatedAt = Date.now();
@@ -7832,12 +7940,25 @@
       return true;
     });
 
+    const dateFiltered =
+      state.pgn.dateFilter && typeof ChessPGNLibrary !== 'undefined' && ChessPGNLibrary.recordMatchesDateKey
+        ? originFiltered.filter((r) => ChessPGNLibrary.recordMatchesDateKey(r, state.pgn.dateFilter))
+        : originFiltered;
+
+    if (dom.pgnDateFilterBanner && dom.pgnDateFilterLabel) {
+      const hasDate = Boolean(state.pgn.dateFilter);
+      dom.pgnDateFilterBanner.classList.toggle('hidden', !hasDate);
+      if (hasDate) {
+        dom.pgnDateFilterLabel.textContent = t('statsDateFilterActive', { date: state.pgn.dateFilter });
+      }
+    }
+
     const q = (state.pgn.search || '').trim().toLowerCase();
     const list = q
-      ? originFiltered.filter((r) =>
+      ? dateFiltered.filter((r) =>
           `${r.title || ''} ${r.white || ''} ${r.black || ''} ${r.note || ''}`.toLowerCase().includes(q)
         )
-      : originFiltered;
+      : dateFiltered;
 
     if (allCount === 0) {
       dom.pgnRecordsList.innerHTML = `<div class="pgn-empty-card">${escapeHtml(t('pgnEmptyRecords'))}</div>`;
@@ -7881,8 +8002,13 @@
           ? `<span class="pgn-meta-pill is-done">${escapeHtml(t('pgnStatusCompleted'))}</span>`
           : `<span class="pgn-meta-pill is-ongoing">${escapeHtml(t('pgnStatusInProgress'))}</span>`;
         const timeText = formatRecordTimeRange(rec);
+        const recDur =
+          selfRec && typeof ChessPGNLibrary !== 'undefined' && ChessPGNLibrary.estimateRecordDuration
+            ? ChessPGNLibrary.estimateRecordDuration(rec)
+            : null;
+        const durSuffix = recDur && recDur.totalMs > 0 ? ` · ⏱ ${formatPlayDuration(recDur.totalMs, false)}` : '';
         const timeHtml = timeText
-          ? `<span class="pgn-record-time">${escapeHtml(t('pgnTimeStartedLabel', { text: timeText }))}</span>`
+          ? `<span class="pgn-record-time">${escapeHtml(t('pgnTimeStartedLabel', { text: timeText }) + durSuffix)}</span>`
           : '';
         const loadBtnLabel = selfRec && !done ? t('pgnResumeBtn') : t('pgnCardLoad');
         const noteHtml = rec.note ? `<p class="pgn-record-note">${escapeHtml(rec.note)}</p>` : '';
@@ -7955,6 +8081,219 @@
 
     if (backfilled) {
       saveSavedPgnRecords();
+    }
+  }
+
+  function renderDailyStatsPanel() {
+    if (!dom.statsKpiGrid || !dom.statsChartCard || !dom.statsDailySection || typeof ChessPGNLibrary === 'undefined') {
+      return;
+    }
+
+    if (dom.statsRangeChips) {
+      dom.statsRangeChips.querySelectorAll('.pgn-filter-chip[data-stats-range]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.statsRange === state.pgn.statsRange);
+      });
+    }
+    if (dom.statsIncludeExternal) {
+      dom.statsIncludeExternal.checked = Boolean(state.pgn.statsIncludeExternal);
+    }
+
+    const stats = ChessPGNLibrary.analyzeDailyPlayStats(state.pgn.records, {
+      range: state.pgn.statsRange,
+      includeExternal: state.pgn.statsIncludeExternal,
+    });
+    const s = stats.summary;
+    const weekdays = String(t('statsWeekdays') || 'Sun,Mon,Tue,Wed,Thu,Fri,Sat').split(',');
+    const weekdayName = (idx) => weekdays[idx] || '';
+
+    // 1. 4 KPI summary cards
+    const peakSub = s.peakDay
+      ? t('statsKpiActiveSub', { date: s.peakDay.label, dur: formatPlayDuration(s.peakDay.durationMs, true) })
+      : t('statsKpiActiveNone');
+    dom.statsKpiGrid.innerHTML = `
+      <div class="stats-kpi-card is-highlight">
+        <span class="stats-kpi-label">${escapeHtml(t('statsKpiToday'))}</span>
+        <strong class="stats-kpi-value">${escapeHtml(formatPlayDuration(s.todayDurationMs, false))}</strong>
+        <span class="stats-kpi-sub">${escapeHtml(t('statsKpiTodaySub', { games: s.todayGames }))}</span>
+      </div>
+      <div class="stats-kpi-card">
+        <span class="stats-kpi-label">${escapeHtml(t('statsKpiTotal'))}</span>
+        <strong class="stats-kpi-value">${escapeHtml(formatPlayDuration(s.totalDurationMs, false))}</strong>
+        <span class="stats-kpi-sub">${escapeHtml(
+          t('statsKpiTotalSub', { games: s.totalGames, avg: formatPlayDuration(s.avgGameMs, true) })
+        )}</span>
+      </div>
+      <div class="stats-kpi-card">
+        <span class="stats-kpi-label">${escapeHtml(t('statsKpiStreak'))}</span>
+        <strong class="stats-kpi-value">${escapeHtml(t('statsKpiStreakVal', { n: s.currentStreakDays }))}</strong>
+        <span class="stats-kpi-sub">${escapeHtml(t('statsKpiStreakBest', { n: s.bestStreakDays }))}</span>
+      </div>
+      <div class="stats-kpi-card">
+        <span class="stats-kpi-label">${escapeHtml(t('statsKpiActive'))}</span>
+        <strong class="stats-kpi-value">${escapeHtml(t('statsKpiStreakVal', { n: s.activeDays }))}</strong>
+        <span class="stats-kpi-sub">${escapeHtml(peakSub)}</span>
+      </div>`;
+
+    // 2. Vertical bar chart
+    let maxMs = 0;
+    for (let i = 0; i < stats.days.length; i++) {
+      if (stats.days[i].durationMs > maxMs) maxMs = stats.days[i].durationMs;
+    }
+    const scaleMax = Math.max(maxMs, 60000); // at least 1m visual ceiling
+    const avgPct = s.avgDailyMs > 0 ? Math.max(6, Math.min(92, Math.round((s.avgDailyMs / scaleMax) * 100))) : 0;
+    const avgBottomPx = 42 + Math.round((avgPct / 100) * 92);
+    const avgLineHtml =
+      s.avgDailyMs > 0
+        ? `<div class="stats-chart-avg-line" style="bottom:${avgBottomPx}px"><span class="stats-chart-avg-tag">${escapeHtml(
+            t('statsChartAvgLine', { avg: formatPlayDuration(s.avgDailyMs, true) })
+          )}</span></div>`
+        : '';
+
+    const barsHtml = stats.days
+      .map((d) => {
+        const hasActivity = d.durationMs > 0 || d.games > 0;
+        const pct = hasActivity ? Math.max(8, Math.round((d.durationMs / scaleMax) * 100)) : 0;
+        const valText = d.durationMs > 0 ? formatPlayDuration(d.durationMs, true) : '';
+        const selected = state.pgn.statsSelectedDate === d.dateKey;
+        const tip = `${d.dateKey} (${weekdayName(d.weekday)}) · ${formatPlayDuration(d.durationMs, false)} · ${t(
+          'statsDailyGamesMeta',
+          { games: d.games, done: d.completed, moves: d.moves }
+        )}`;
+        return `
+          <button type="button" class="stats-bar-col${d.isToday ? ' is-today' : ''}${selected ? ' is-selected' : ''}" data-stats-day="${escapeHtml(d.dateKey)}" title="${escapeHtml(tip)}">
+            <span class="stats-bar-val">${escapeHtml(valText)}</span>
+            <span class="stats-bar-track">
+              <span class="stats-bar-fill${hasActivity ? '' : ' is-empty'}" style="height:${pct}%"></span>
+            </span>
+            <span class="stats-bar-date">${escapeHtml(d.label)}</span>
+            <span class="stats-bar-wk">${escapeHtml(d.isToday ? t('statsChartTodayTag') : weekdayName(d.weekday))}</span>
+          </button>`;
+      })
+      .join('');
+
+    const aiMetaNote =
+      s.totalAiCostUsd > 0 && typeof ChessCoach !== 'undefined'
+        ? ` · 🤖 ${ChessCoach.formatUsdCost(s.totalAiCostUsd)} USD`
+        : '';
+    dom.statsChartCard.innerHTML = `
+      <div class="stats-section-head">
+        <span class="stats-section-title">${escapeHtml(t('statsChartTitle'))}</span>
+        <span class="stats-section-meta">${escapeHtml(
+          s.avgDailyMs > 0 ? t('statsChartAvgLine', { avg: formatPlayDuration(s.avgDailyMs, false) }) + aiMetaNote : ''
+        )}</span>
+      </div>
+      <div class="stats-chart-scroll">
+        <div class="stats-chart-canvas">
+          ${avgLineHtml}
+          ${barsHtml}
+        </div>
+      </div>`;
+
+    // 3. Mode duration breakdown bar
+    if (dom.statsModeCard) {
+      const modeDefs = [
+        { key: 'teach', icon: '🎓', label: t('modeTeach') },
+        { key: 'ai', icon: '🤖', label: t('modeAi') },
+        { key: 'pvp', icon: '👥', label: t('modePvp') },
+        { key: 'lan', icon: '📡', label: t('modeLan') },
+        { key: 'other', icon: '♟', label: t('statsModeOther') },
+      ];
+      const activeModes = modeDefs
+        .map((def) => {
+          const item = stats.modeBreakdown[def.key] || { games: 0, durationMs: 0 };
+          return Object.assign({}, def, item);
+        })
+        .filter((m) => m.games > 0 || m.durationMs > 0);
+      const totalModeMs = activeModes.reduce((sum, m) => sum + m.durationMs, 0);
+
+      if (activeModes.length === 0) {
+        dom.statsModeCard.classList.add('hidden');
+        dom.statsModeCard.innerHTML = '';
+      } else {
+        const segsHtml = activeModes
+          .map((m) => {
+            const pct = totalModeMs > 0 ? Math.max(3, (m.durationMs / totalModeMs) * 100) : 100 / activeModes.length;
+            return `<div class="stats-mode-seg mode-${m.key}" style="width:${pct.toFixed(1)}%" title="${escapeHtml(
+              `${m.label}: ${formatPlayDuration(m.durationMs, false)}`
+            )}"></div>`;
+          })
+          .join('');
+        const legendHtml = activeModes
+          .map((m) => {
+            const pctInt = totalModeMs > 0 ? Math.round((m.durationMs / totalModeMs) * 100) : Math.round(100 / activeModes.length);
+            return `
+              <span class="stats-mode-item">
+                <span class="stats-mode-dot mode-${m.key}" aria-hidden="true"></span>
+                <span>${m.icon} ${escapeHtml(m.label)} ${pctInt}% · ${escapeHtml(formatPlayDuration(m.durationMs, true))} (${m.games})</span>
+              </span>`;
+          })
+          .join('');
+        dom.statsModeCard.innerHTML = `
+          <div class="stats-section-head">
+            <span class="stats-section-title">${escapeHtml(t('statsModeTitle'))}</span>
+          </div>
+          <div class="stats-mode-track">${segsHtml}</div>
+          <div class="stats-mode-legend">${legendHtml}</div>`;
+        dom.statsModeCard.classList.remove('hidden');
+      }
+    }
+
+    // 4. Daily breakdown list (newest -> oldest active days)
+    if (stats.activeDayList.length === 0) {
+      dom.statsDailySection.innerHTML = `
+        <div class="stats-section-head">
+          <span class="stats-section-title">${escapeHtml(t('statsDailyTitle'))}</span>
+        </div>
+        <div class="pgn-empty-card">${escapeHtml(t('statsEmpty'))}</div>`;
+    } else {
+      const rowsHtml = stats.activeDayList
+        .map((d) => {
+          const pct = maxMs > 0 ? Math.max(6, Math.round((d.durationMs / maxMs) * 100)) : 0;
+          const selected = state.pgn.statsSelectedDate === d.dateKey;
+          const modeChips = [
+            d.modes.teach > 0 ? `<span class="pgn-meta-pill">🎓 ${d.modes.teach}</span>` : '',
+            d.modes.ai > 0 ? `<span class="pgn-meta-pill">🤖 ${d.modes.ai}</span>` : '',
+            d.modes.pvp > 0 ? `<span class="pgn-meta-pill">👥 ${d.modes.pvp}</span>` : '',
+            d.modes.lan > 0 ? `<span class="pgn-meta-pill">📡 ${d.modes.lan}</span>` : '',
+          ]
+            .filter(Boolean)
+            .join('');
+          const aiPill =
+            d.aiCostUsd > 0 && typeof ChessCoach !== 'undefined'
+              ? `<span class="pgn-ai-cost-tag">💵 ${escapeHtml(ChessCoach.formatUsdCost(d.aiCostUsd))}</span>`
+              : '';
+          const todayBadge = d.isToday
+            ? `<span class="stats-today-badge">${escapeHtml(t('statsChartTodayTag'))}</span>`
+            : '';
+          return `
+            <div class="stats-day-row${selected ? ' is-selected' : ''}" data-stats-row="${escapeHtml(d.dateKey)}">
+              <div class="stats-day-top">
+                <span class="stats-day-date-group">
+                  <span>${escapeHtml(d.dateKey)}</span>
+                  <span class="pgn-meta-pill">${escapeHtml(weekdayName(d.weekday))}</span>
+                  ${todayBadge}
+                </span>
+                <span class="stats-day-dur">⏱ ${escapeHtml(formatPlayDuration(d.durationMs, false))}</span>
+              </div>
+              <div class="stats-day-bar-bg">
+                <div class="stats-day-bar-fill" style="width:${pct}%"></div>
+              </div>
+              <div class="stats-day-bottom">
+                <span class="stats-day-pills">
+                  <span>${escapeHtml(t('statsDailyGamesMeta', { games: d.games, done: d.completed, moves: d.moves }))}</span>
+                  ${modeChips}
+                  ${aiPill}
+                </span>
+                <button type="button" class="stats-day-jump" data-jump-date="${escapeHtml(d.dateKey)}">${escapeHtml(t('statsDailyViewGames'))}</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+      dom.statsDailySection.innerHTML = `
+        <div class="stats-section-head">
+          <span class="stats-section-title">${escapeHtml(t('statsDailyTitle'))}</span>
+        </div>
+        <div class="stats-daily-list">${rowsHtml}</div>`;
     }
   }
 
@@ -8458,6 +8797,53 @@
   function bindPgnEvents() {
     if (dom.btnHistoryImport) dom.btnHistoryImport.addEventListener('click', () => openPgnModal('import'));
     if (dom.btnHistoryLibrary) dom.btnHistoryLibrary.addEventListener('click', () => openPgnModal('records'));
+    if (dom.btnHistoryStats) dom.btnHistoryStats.addEventListener('click', () => openPgnModal('stats'));
+    if (dom.btnPgnClearDate) {
+      dom.btnPgnClearDate.addEventListener('click', () => {
+        state.pgn.dateFilter = '';
+        renderPgnRecordsList();
+      });
+    }
+    if (dom.statsRangeChips) {
+      dom.statsRangeChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('.pgn-filter-chip[data-stats-range]');
+        if (!chip) return;
+        state.pgn.statsRange = chip.dataset.statsRange;
+        state.pgn.statsSelectedDate = '';
+        renderDailyStatsPanel();
+      });
+    }
+    if (dom.statsIncludeExternal) {
+      dom.statsIncludeExternal.addEventListener('change', () => {
+        state.pgn.statsIncludeExternal = Boolean(dom.statsIncludeExternal.checked);
+        renderDailyStatsPanel();
+      });
+    }
+    if (dom.statsChartCard) {
+      dom.statsChartCard.addEventListener('click', (e) => {
+        const col = e.target.closest('.stats-bar-col[data-stats-day]');
+        if (!col) return;
+        const dk = col.dataset.statsDay;
+        state.pgn.statsSelectedDate = state.pgn.statsSelectedDate === dk ? '' : dk;
+        renderDailyStatsPanel();
+        if (state.pgn.statsSelectedDate && dom.statsDailySection) {
+          const row = dom.statsDailySection.querySelector(`.stats-day-row[data-stats-row="${state.pgn.statsSelectedDate}"]`);
+          if (row && typeof row.scrollIntoView === 'function') {
+            row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        }
+      });
+    }
+    if (dom.statsDailySection) {
+      dom.statsDailySection.addEventListener('click', (e) => {
+        const btn = e.target.closest('.stats-day-jump[data-jump-date]');
+        if (!btn) return;
+        const dk = btn.dataset.jumpDate;
+        state.pgn.dateFilter = dk;
+        state.pgn.originFilter = state.pgn.statsIncludeExternal ? 'all' : 'self';
+        switchPgnTab('records');
+      });
+    }
     if (dom.btnHistoryRandom) {
       dom.btnHistoryRandom.addEventListener('click', () => {
         const styles = ['opening', 'tactical', 'balanced'];
@@ -8524,12 +8910,15 @@
                 state.pgn.records = [];
                 state.pgn.activeId = null;
                 state.pgn.activeTitle = '';
+                state.pgn.dateFilter = '';
+                state.pgn.statsSelectedDate = '';
                 state.pgn.refiningRecordId = null;
                 state.pgn.refineProgress = null;
                 state.autoSavedGameSig = '';
                 saveSavedPgnRecords();
                 renderHistory();
                 renderPgnRecordsList();
+                renderDailyStatsPanel();
                 showToast(t('pgnClearedAllOk'));
               },
               { okText: t('pgnClearStep2Btn'), danger: true }
@@ -8855,6 +9244,7 @@
     }
     if (dom.pgnModal && !dom.pgnModal.classList.contains('hidden')) {
       renderPgnRecordsList();
+      renderDailyStatsPanel();
       renderPgnClassicsList();
     }
     if (!dom.lanModal.classList.contains('hidden')) renderLanModal();

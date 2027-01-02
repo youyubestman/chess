@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="css/style.css?v=20270102r">
+  <link rel="stylesheet" href="css/style.css?v=20270102s">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -327,6 +327,9 @@
               <span id="game-origin-pill" class="game-origin-pill is-self" data-i18n="originSelfShort">🧑 我下的</span>
             </div>
             <div class="history-header-right">
+              <button type="button" id="btn-history-stats" class="history-stats-pill" data-i18n-title="pgnStatsBtnTitle" title="每日对战时间统计与分析">
+                <span aria-hidden="true">📊</span><span data-i18n="pgnShortStats">统计</span>
+              </button>
               <span id="move-count-badge" class="muted-badge">共 0 步</span>
             </div>
           </div>
@@ -988,6 +991,9 @@
         <button type="button" class="pgn-tab-btn active" role="tab" aria-selected="true" data-pgn-tab="records">
           <span aria-hidden="true">📂</span><span data-i18n="pgnTabRecords">我的棋谱</span><span id="pgn-tab-records-count" class="pgn-tab-count">0</span>
         </button>
+        <button type="button" class="pgn-tab-btn" role="tab" aria-selected="false" data-pgn-tab="stats">
+          <span aria-hidden="true">📊</span><span data-i18n="pgnTabStats">每日统计</span>
+        </button>
         <button type="button" class="pgn-tab-btn" role="tab" aria-selected="false" data-pgn-tab="classics">
           <span aria-hidden="true">🏆</span><span data-i18n="pgnTabClassics">经典名局</span>
         </button>
@@ -1016,7 +1022,31 @@
             <button type="button" class="pgn-filter-chip" data-origin-filter="self" data-i18n="pgnFilterSelf">🧑 我亲自下的</button>
             <button type="button" class="pgn-filter-chip" data-origin-filter="external" data-i18n="pgnFilterExternal">📥 导入 / 棋谱库</button>
           </div>
+          <div id="pgn-date-filter-banner" class="pgn-date-filter-banner hidden">
+            <span id="pgn-date-filter-label"></span>
+            <button type="button" id="btn-pgn-clear-date" class="link-btn" data-i18n="statsDateFilterClear">✕ 显示全部日期</button>
+          </div>
           <div id="pgn-records-list" class="pgn-records-list"></div>
+        </div>
+
+        <!-- Tab 2: 每日对战时间统计与分析 -->
+        <div id="pgn-panel-stats" class="pgn-tab-panel hidden">
+          <div class="stats-toolbar">
+            <div id="stats-range-chips" class="pgn-chip-row" role="group">
+              <button type="button" class="pgn-filter-chip active" data-stats-range="7d" data-i18n="statsRange7d">近 7 天</button>
+              <button type="button" class="pgn-filter-chip" data-stats-range="14d" data-i18n="statsRange14d">近 14 天</button>
+              <button type="button" class="pgn-filter-chip" data-stats-range="30d" data-i18n="statsRange30d">近 30 天</button>
+              <button type="button" class="pgn-filter-chip" data-stats-range="all" data-i18n="statsRangeAll">全部</button>
+            </div>
+            <label class="stats-scope-toggle">
+              <input type="checkbox" id="stats-include-external">
+              <span data-i18n="statsIncludeExternal">包含导入 / 棋谱库记录</span>
+            </label>
+          </div>
+          <div id="stats-kpi-grid" class="stats-kpi-grid"></div>
+          <div id="stats-chart-card" class="stats-section-card"></div>
+          <div id="stats-mode-card" class="stats-section-card hidden"></div>
+          <div id="stats-daily-section" class="stats-section-card"></div>
         </div>
 
         <!-- Tab 2: 经典名局（少儿教学精选 + 在线公开库引导） -->
@@ -1182,7 +1212,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270102r"></script>
+  <script src="js/i18n.js?v=20270102s"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270102k"></script>
@@ -1190,9 +1220,9 @@
   <script src="js/stockfish_adapter.js?v=20270102q"></script>
   <script src="js/coach.js?v=20270102r"></script>
   <script src="js/puzzles.js?v=20270102i"></script>
-  <script src="js/pgn_library.js?v=20270102k"></script>
+  <script src="js/pgn_library.js?v=20270102s"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270102r"></script>
+  <script src="js/app.js?v=20270102s"></script>
 </body>
 </html>
