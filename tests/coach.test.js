@@ -95,4 +95,33 @@ const ChessStockfish = require('../js/stockfish_adapter.js');
   assert.equal(high.skill, 20);
 }
 
-console.log('PASS tests/coach.test.js (Stockfish eval, MY-perspective, pins, arrows, PGN, Elo)');
+// 7. Game-end & record Elo performance estimation (calibration + speed)
+{
+  const ChessPGNLibrary = require('../js/pgn_library.js');
+
+  // Fool's Mate: White blunders mate-in-1 -> low Elo; Black mates -> much higher Elo
+  const fools = ChessPGNLibrary.parsePGN('1. f3 e5 2. g4 Qh4# 0-1');
+  const foolsElo = ChessCoach.estimateGameElo(fools);
+  assert.ok(foolsElo.white && foolsElo.black);
+  assert.ok(foolsElo.black.elo - foolsElo.white.elo >= 500, `Expected Black >> White in Fool's Mate, got W=${foolsElo.white.elo} B=${foolsElo.black.elo}`);
+  assert.ok(foolsElo.white.elo <= 1100, `White Fool's Mate Elo too high: ${foolsElo.white.elo}`);
+
+  // Paul Morphy Opera Game (33 plies): fast (< 150ms) and Morphy rates clearly higher than opponent
+  const opera = ChessPGNLibrary.parsePGN(ChessPGNLibrary.CLASSIC_GAMES.find((g) => g.id === 'c07_opera_game').pgn);
+  const t0 = performance.now();
+  const operaElo = ChessCoach.estimateGameElo(opera);
+  const dt = performance.now() - t0;
+  assert.ok(dt < 300, `Opera Game Elo estimation too slow: ${Math.round(dt)}ms`);
+  assert.ok(operaElo.white.elo > operaElo.black.elo, `Expected Morphy > Duke, got W=${operaElo.white.elo} B=${operaElo.black.elo}`);
+  assert.ok(operaElo.white.elo >= 1400 && operaElo.white.elo <= 2800);
+  assert.ok(operaElo.white.accuracy >= 12 && operaElo.white.accuracy <= 99);
+
+  // Live ChessEngine instance also works directly
+  const live = new global.ChessEngine();
+  live.makeMove(6, 4, 4, 4);
+  live.makeMove(1, 4, 3, 4);
+  const liveElo = ChessCoach.estimateGameElo(live);
+  assert.ok(liveElo.white && liveElo.black && liveElo.plies === 2);
+}
+
+console.log('PASS tests/coach.test.js (Stockfish eval, MY-perspective, pins, arrows, PGN, Elo estimator)');

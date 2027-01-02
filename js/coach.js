@@ -967,6 +967,288 @@
     return `${headers.join('\n')}\n\n${tokens.join(' ')}\n`;
   }
 
+  function getEloRankKey(rawElo) {
+    const elo = Number(rawElo) || 800;
+    if (elo < 800) return 'eloTierNovice';
+    if (elo < 1200) return 'eloTierEasy';
+    if (elo < 1500) return 'eloTierClub';
+    if (elo < 1900) return 'eloTierAdvanced';
+    if (elo < 2500) return 'eloTierMaster';
+    return 'eloTierGrandmaster';
+  }
+
+  function quickTacticalScoreForElo(sim, AIEngine, mover, checkOppMate) {
+    const sign = mover === 'w' ? 1 : -1;
+    const opp = mover === 'w' ? 'b' : 'w';
+    const oppInCheck = sim.isInCheck(opp);
+    if (oppInCheck) {
+      const oppLegal = sim.getAllLegalMoves(opp);
+      if (oppLegal.length === 0) return 9000; // Delivered checkmate!
+    }
+
+    let score = AIEngine.evaluateBoard(sim) * sign;
+
+    // Fast hanging-piece / worst-capture penalty (O(64), microseconds!)
+    let worstHang = 0;
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = sim.board[r][c];
+        if (!p || p.color !== mover || p.type === 'k') continue;
+        if (!sim.isSquareAttacked(r, c, opp)) continue;
+        const val = PIECE_VAL[p.type] || 100;
+        const defended = sim.isSquareAttacked(r, c, mover);
+        const risk = defended ? Math.max(0, val - 260) * 0.55 : val * 0.88;
+        if (risk > worstHang) worstHang = risk;
+      }
+    }
+    score -= worstHang;
+
+    // Optionally check if opponent now has immediate Mate-in-1 (catches Fool's/Scholar's blunders!)
+    if (checkOppMate) {
+      const oppMoves = sim.getAllLegalMoves(opp);
+      if (oppMoves.length === 0) {
+        return oppInCheck ? 9000 : 0; // Checkmate or stalemate
+      }
+      for (let i = 0; i < oppMoves.length; i++) {
+        const om = oppMoves[i];
+        const u = sim.makeSearchMove(om);
+        let mates = false;
+        if (sim.isInCheck(mover) && sim.getAllLegalMoves(mover).length === 0) {
+          mates = true;
+        }
+        sim.unmakeSearchMove(om, u);
+        if (mates) return -9000;
+      }
+    }
+
+    return score;
+  }
+
+  function estimateGameElo(input, options) {
+    const EngineCtor = global.ChessEngine || (typeof require === 'function' ? require('./engine.js') : null);
+    const AIEngine = global.ChessAI || (typeof require === 'function' ? require('./ai.js') : null);
+    if (!EngineCtor || !AIEngine || !input) return null;
+
+    const opts = options || {};
+    let startFen = EngineCtor.INITIAL_FEN;
+    let rawMoves = [];
+    let winner = opts.winner || null;
+    let endedByMate = false;
+
+    if (typeof input.toFEN === 'function' && Array.isArray(input.history)) {
+      startFen = input.initialFen || EngineCtor.INITIAL_FEN;
+      rawMoves = input.history.map((m) => ({
+        fr: m.from.row,
+        fc: m.from.col,
+        tr: m.to.row,
+        tc: m.to.col,
+        p: m.promotion || null,
+      }));
+      const st = input.getGameStatus();
+      if (st.isOver) {
+        winner = st.winner || null;
+        endedByMate = st.status === 'checkmate';
+      }
+    } else if (typeof input === 'object') {
+      startFen = input.initialFen || EngineCtor.INITIAL_FEN;
+      rawMoves = Array.isArray(input.moves) ? input.moves : [];
+      if (!winner && input.result === '1-0') winner = 'w';
+      else if (!winner && input.result === '0-1') winner = 'b';
+    }
+
+    if (rawMoves.length === 0) {
+      return { white: null, black: null, plies: 0 };
+    }
+
+    const sim = new EngineCtor(startFen);
+    const plyLog = [];
+    const evalAfterPly = [];
+    const initialEvalW = AIEngine.evaluateBoard(sim);
+
+    const maxPlies = Math.min(rawMoves.length, 100);
+    for (let ply = 0; ply < maxPlies; ply++) {
+      const rm = rawMoves[ply];
+      const mover = sim.turn;
+      const legal = sim.getAllLegalMoves(mover);
+      const fr = rm.fr !== undefined ? rm.fr : rm.from && rm.from.row;
+      const fc = rm.fc !== undefined ? rm.fc : rm.from && rm.from.col;
+      const tr = rm.tr !== undefined ? rm.tr : rm.to && rm.to.row;
+      const tc = rm.tc !== undefined ? rm.tc : rm.to && rm.to.col;
+      const promo = rm.p || rm.promotion || null;
+
+      const played = legal.find(
+        (m) =>
+          m.from.row === fr &&
+          m.from.col === fc &&
+          m.to.row === tr &&
+          m.to.col === tc &&
+          (!m.promotion || m.promotion === (promo || 'q'))
+      );
+      if (!played) break;
+
+      let cpl = 0;
+      let playedScore = 0;
+      let bestScore = 0;
+      if (legal.length > 1) {
+        // Evaluate actual played move (including immediate mate-in-1 danger check)
+        const uPlayed = sim.makeSearchMove(played);
+        playedScore = quickTacticalScoreForElo(sim, AIEngine, mover, true);
+        sim.unmakeSearchMove(played, uPlayed);
+
+        // Sort top candidate moves for fast best-move benchmark
+        const cands = legal.slice().sort((a, b) => {
+          const sa =
+            (a.captured ? (PIECE_VAL[a.captured.type] || 100) * 6 - (PIECE_VAL[a.piece.type] || 100) : 0) +
+            (a.promotion ? 800 : 0) +
+            (a.isCastle ? 120 : 0);
+          const sb =
+            (b.captured ? (PIECE_VAL[b.captured.type] || 100) * 6 - (PIECE_VAL[b.piece.type] || 100) : 0) +
+            (b.promotion ? 800 : 0) +
+            (b.isCastle ? 120 : 0);
+          return sb - sa;
+        });
+
+        bestScore = playedScore;
+        const limit = Math.min(cands.length, 14);
+        for (let i = 0; i < limit; i++) {
+          const cand = cands[i];
+          if (cand === played) continue;
+          const u = sim.makeSearchMove(cand);
+          const sc = quickTacticalScoreForElo(sim, AIEngine, mover, i < 3);
+          sim.unmakeSearchMove(cand, u);
+          if (sc > bestScore) bestScore = sc;
+        }
+
+        if (playedScore >= 8000) {
+          cpl = 0;
+        } else if (playedScore <= -8000 && bestScore > -8000) {
+          cpl = 360;
+        } else if (bestScore >= 8000 && playedScore < 8000) {
+          cpl = 240;
+        } else {
+          const cBest = Math.max(-1200, Math.min(1200, bestScore));
+          const cPlayed = Math.max(-1200, Math.min(1200, playedScore));
+          cpl = Math.min(450, Math.max(0, cBest - cPlayed));
+        }
+      }
+
+      const rec = sim.applyLegalMove(played);
+      const stAfter = sim.getGameStatus();
+      const postEvalW =
+        stAfter.status === 'checkmate'
+          ? stAfter.winner === 'w'
+            ? 9000
+            : -9000
+          : AIEngine.evaluateBoard(sim);
+      evalAfterPly.push(postEvalW);
+      plyLog.push({
+        ply,
+        mover,
+        cpl,
+        givesCheck: Boolean(rec && rec.givesCheck),
+        wasForced: legal.length <= 1,
+      });
+    }
+
+    const endSt = sim.getGameStatus();
+    if (endSt.isOver) {
+      if (!winner && endSt.winner) winner = endSt.winner;
+      if (endSt.status === 'checkmate') endedByMate = true;
+    }
+
+    // Hindsight tactical sacrifice & mating-net pass:
+    // Rewards genuine tactical sacrifices (e.g. Opera Game Qb8+, Legal's Mate Nxe5, Immortal Game)
+    // instead of penalizing them as 1-ply hanging pieces!
+    const totalPlies = plyLog.length;
+    const stats = {
+      w: { sumCpl: 0, count: 0, blunders: 0, mistakes: 0 },
+      b: { sumCpl: 0, count: 0, blunders: 0, mistakes: 0 },
+    };
+
+    for (let i = 0; i < totalPlies; i++) {
+      const entry = plyLog[i];
+      let cpl = entry.cpl;
+      const sign = entry.mover === 'w' ? 1 : -1;
+      const prevEvalMover = (i === 0 ? initialEvalW : evalAfterPly[i - 1]) * sign;
+
+      if (cpl > 40 && !entry.wasForced) {
+        // 1. Part of a winning checkmate combination (within final 6 plies, or final 10 plies with check)
+        if (
+          endedByMate &&
+          winner === entry.mover &&
+          (totalPlies - 1 - i <= 6 || (entry.givesCheck && totalPlies - 1 - i <= 10))
+        ) {
+          cpl = 0;
+        } else {
+          // 2. Tactical sacrifice that recovers material / gains advantage 2–4 plies later
+          let recovered = false;
+          for (let j = i + 2; j <= Math.min(totalPlies - 1, i + 4); j += 2) {
+            if (evalAfterPly[j] * sign >= prevEvalMover - 35) {
+              recovered = true;
+              break;
+            }
+          }
+          if (recovered) {
+            cpl = Math.round(cpl * (entry.givesCheck ? 0.12 : 0.28));
+          }
+        }
+      }
+
+      // If this non-forced move walked into an imminent checkmate loss, reflect tactical danger
+      if (!entry.wasForced && endedByMate && winner && winner !== entry.mover && totalPlies - 1 - i <= 5) {
+        cpl = Math.max(cpl, 145);
+      }
+
+      const bucket = stats[entry.mover];
+      bucket.sumCpl += cpl;
+      bucket.count++;
+      if (cpl >= 160) bucket.blunders++;
+      else if (cpl >= 70) bucket.mistakes++;
+    }
+
+    const buildSide = (side) => {
+      const s = stats[side];
+      if (s.count === 0) return null;
+      const acpl = s.sumCpl / s.count;
+      const accuracy = Math.round(Math.max(12, Math.min(99, 103.1668 * Math.exp(-0.0044 * acpl) - 3.1668)));
+
+      let elo = 420 + 2360 * Math.exp(-0.0115 * acpl);
+      if (winner === side) {
+        elo += endedByMate ? 180 : 110;
+      } else if (winner && winner !== side) {
+        elo -= endedByMate ? 180 : 110;
+      }
+
+      // Short-game confidence dampening so 2-4 move games stay grounded while full games reach true range
+      const conf = Math.min(1, s.count / 12);
+      const weight = 0.25 + 0.75 * conf;
+      const prior = winner === side ? 1380 : winner && winner !== side ? 650 : 1120;
+      elo = elo * weight + prior * (1 - weight);
+
+      // Gentle bot Elo anchor when playing against a known Elo AI/Teaching Bot
+      if (opts.botSide === side && Number.isFinite(Number(opts.botElo))) {
+        const bElo = Math.max(400, Math.min(3000, Number(opts.botElo)));
+        elo = elo * 0.65 + bElo * 0.35;
+      }
+
+      const rounded = Math.max(400, Math.min(2800, Math.round(elo / 10) * 10));
+      return {
+        elo: rounded,
+        accuracy,
+        acpl: Math.round(acpl),
+        moves: s.count,
+        blunders: s.blunders,
+        tierKey: getEloRankKey(rounded),
+      };
+    };
+
+    return {
+      white: buildSide('w'),
+      black: buildSide('b'),
+      plies: stats.w.count + stats.b.count,
+    };
+  }
+
   const ChessCoach = {
     evaluateMove,
     pickFreshSeed,
@@ -974,6 +1256,8 @@
     buildLLMContext,
     extractBoardVisualsFromReply,
     exportPGN,
+    estimateGameElo,
+    getEloRankKey,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

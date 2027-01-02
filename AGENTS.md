@@ -35,7 +35,7 @@ chess/
 ├── css/style.css           # Adaptive senior/kid-friendly UI, Eval Bar, PGN Studio, 3 themes, 3D Princess CSS rig
 ├── js/
 │   ├── coach_lines.js      # 1,014 curated funny coach lines (27 flavors × 6 languages)
-│   ├── i18n.js             # 6-language UI dictionary (616 keys), browser auto-detect & formatters
+│   ├── i18n.js             # 6-language UI dictionary (631 keys), browser auto-detect & formatters
 │   ├── pieces.js           # Crisp SVG piece generator + localized piece labels
 │   ├── sound.js            # Zero-asset Web Audio procedural wood & coach SFX
 │   ├── engine.js           # Pure FIDE chess engine (zero DOM dependencies, preserves initialFen)

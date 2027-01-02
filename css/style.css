@@ -3325,6 +3325,53 @@ body.hide-zh-labels .piece-zh-tag {
   gap: 8px;
 }
 
+.history-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.game-origin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: clamp(11px, 0.7vw, 14px);
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.game-origin-pill.is-self {
+  background: #e3f6eb;
+  color: #19733e;
+  border: 1px solid rgba(25, 115, 62, 0.24);
+}
+
+.game-origin-pill.is-external {
+  background: #efeafc;
+  color: #5635a6;
+  border: 1px solid rgba(86, 53, 166, 0.24);
+}
+
+.history-elo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: clamp(11px, 0.7vw, 14px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--text-main);
+  border: 1px solid rgba(47, 125, 77, 0.26);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .history-header-right {
   display: inline-flex;
   align-items: center;
@@ -3431,6 +3478,16 @@ body.hide-zh-labels .piece-zh-tag {
   background: #eff8f2;
   border: 1px solid rgba(47, 125, 77, 0.24);
   font-size: clamp(12px, 0.75vw, 15.5px);
+}
+
+.pgn-active-banner.is-external {
+  background: #f5f1fe;
+  border-color: rgba(86, 53, 166, 0.24);
+}
+
+.pgn-active-banner.is-external .pgn-active-title,
+.pgn-active-banner.is-external .pgn-active-link {
+  color: #5635a6;
 }
 
 .pgn-active-title {
@@ -3733,6 +3790,7 @@ body.hide-zh-labels .piece-zh-tag {
 /* 对局结束弹窗 */
 .gameover-box {
   text-align: center;
+  max-width: 490px;
 }
 
 .gameover-emoji {
@@ -3745,12 +3803,99 @@ body.hide-zh-labels .piece-zh-tag {
   display: flex;
   justify-content: center;
   gap: 14px;
-  margin-bottom: 18px;
-  padding: 10px 14px;
+  margin-bottom: 12px;
+  padding: 9px 14px;
   background: var(--surface-muted);
   border-radius: 12px;
   font-size: 13px;
   color: var(--text-sub);
+}
+
+.gameover-elo-panel {
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 15px;
+  background: linear-gradient(155deg, #f4fbf6, #fffaf0);
+  border: 1.5px solid rgba(47, 125, 77, 0.24);
+  text-align: left;
+}
+
+.gameover-elo-heading {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent);
+  margin: 0 0 9px;
+  text-align: center;
+}
+
+.gameover-elo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gameover-elo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1.5px solid var(--border-soft);
+}
+
+.gameover-elo-card.is-winner {
+  border-color: rgba(47, 125, 77, 0.45);
+  box-shadow: 0 3px 10px rgba(47, 125, 77, 0.12);
+}
+
+.gameover-elo-player {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-main);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gameover-elo-num {
+  font-size: 25px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--accent);
+}
+
+.gameover-elo-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.gameover-elo-tier {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e4f5eb;
+  color: #19733e;
+}
+
+.gameover-elo-acc {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.gameover-archive-note {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent);
 }
 
 .modal-footer-btns {
@@ -4541,8 +4686,64 @@ body.hide-zh-labels .piece-zh-tag {
   padding: 11px 13px;
   border-radius: 14px;
   border: 1.5px solid var(--border-soft);
+  border-left: 4px solid #2f7d4d;
   background: #fffdf9;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pgn-record-card.is-external {
+  border-left-color: #6b48c8;
+  background: #fcfbff;
+}
+
+.pgn-meta-pill.is-self {
+  background: #e3f6eb;
+  color: #19733e;
+}
+
+.pgn-elo-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+}
+
+.pgn-elo-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--border-soft);
+  font-weight: 800;
+}
+
+.pgn-elo-tag strong {
+  color: var(--accent);
+}
+
+.pgn-elo-tag small {
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.pgn-classic-elo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-sub);
 }
 
 .pgn-record-card:hover {

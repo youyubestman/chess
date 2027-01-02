@@ -130,11 +130,16 @@
     reviewPly: null, // null = live game; 0..history.length-1 = historical replay ply
     reviewCache: { sig: '', engine: null },
     replayPlayTimer: null,
+    gameOrigin: 'self', // 'self' | 'import' | 'classic' | 'custom' | 'random'
+    liveEloCache: { sig: '', data: null },
+    autoSavedGameSig: '',
     pgn: {
       records: [],
       tab: 'records',
       search: '',
+      originFilter: 'all', // 'all' | 'self' | 'external'
       classicCategory: 'all',
+      classicEloCache: Object.create(null),
       randomStyle: 'opening',
       activeId: null,
       activeTitle: '',
@@ -353,6 +358,7 @@
     btnGuide: document.getElementById('btn-guide'),
 
     moveHistory: document.getElementById('move-history'),
+    gameOriginPill: document.getElementById('game-origin-pill'),
     moveCountBadge: document.getElementById('move-count-badge'),
     btnHistoryImport: document.getElementById('btn-history-import'),
     btnHistoryLibrary: document.getElementById('btn-history-library'),
@@ -362,6 +368,7 @@
     btnCopyPgn: document.getElementById('btn-copy-pgn'),
     pgnActiveBanner: document.getElementById('pgn-active-banner'),
     pgnActiveTitle: document.getElementById('pgn-active-title'),
+    historyEloPill: document.getElementById('history-elo-pill'),
     btnPgnActiveEdit: document.getElementById('btn-pgn-active-edit'),
     historyReplayBar: document.getElementById('history-replay-bar'),
     btnReplayStart: document.getElementById('btn-replay-start'),
@@ -380,6 +387,7 @@
     pgnPanelImport: document.getElementById('pgn-panel-import'),
     pgnPanelCustom: document.getElementById('pgn-panel-custom'),
     pgnSearchInput: document.getElementById('pgn-search-input'),
+    pgnOriginFilters: document.getElementById('pgn-origin-filters'),
     btnPgnSaveCurrent: document.getElementById('btn-pgn-save-current'),
     btnPgnNewCustom: document.getElementById('btn-pgn-new-custom'),
     btnPgnExportAll: document.getElementById('btn-pgn-export-all'),
@@ -429,6 +437,8 @@
     gameoverTitle: document.getElementById('gameover-title'),
     gameoverReason: document.getElementById('gameover-reason'),
     gameoverStats: document.getElementById('gameover-stats'),
+    gameoverEloPanel: document.getElementById('gameover-elo-panel'),
+    gameoverArchiveNote: document.getElementById('gameover-archive-note'),
     btnGameoverReview: document.getElementById('btn-gameover-review'),
     btnGameoverAgain: document.getElementById('btn-gameover-again'),
 
@@ -630,6 +640,8 @@
           timeMinutes: state.timeMinutes,
           remainingMs: state.remainingMs,
           initialFen: state.engine.initialFen || ChessEngine.INITIAL_FEN,
+          gameOrigin: state.gameOrigin || 'self',
+          activeTitle: state.pgn.activeTitle || '',
           moves,
           manualResult: state.engine.manualResult,
         })
@@ -658,6 +670,14 @@
       if (data.humanColor === 'w' || data.humanColor === 'b') state.humanColor = data.humanColor;
       if (typeof data.flipped === 'boolean') state.flipped = data.flipped;
       if ([0, 10, 15, 30].includes(data.timeMinutes)) state.timeMinutes = data.timeMinutes;
+      if (['self', 'import', 'classic', 'custom', 'random'].includes(data.gameOrigin)) {
+        state.gameOrigin = data.gameOrigin;
+      } else {
+        state.gameOrigin = 'self';
+      }
+      if (typeof data.activeTitle === 'string') {
+        state.pgn.activeTitle = data.activeTitle.slice(0, 80);
+      }
 
       const startFen = typeof data.initialFen === 'string' && data.initialFen.trim() ? data.initialFen.trim() : ChessEngine.INITIAL_FEN;
       state.engine = new ChessEngine(startFen);
@@ -1858,8 +1878,15 @@
     const hasCustomStart =
       Boolean(state.engine.initialFen) && state.engine.initialFen !== ChessEngine.INITIAL_FEN;
     const savedCount = state.pgn.records.length;
+    const origin = isPuzzleActive() ? 'self' : state.gameOrigin || 'self';
+    const isSelf = isSelfOrigin(origin);
 
     dom.moveCountBadge.textContent = t('moveCount', { n: total });
+    if (dom.gameOriginPill) {
+      dom.gameOriginPill.textContent = t(getOriginShortKey(origin));
+      dom.gameOriginPill.classList.toggle('is-self', isSelf);
+      dom.gameOriginPill.classList.toggle('is-external', !isSelf);
+    }
     if (dom.pgnSavedBadge) {
       dom.pgnSavedBadge.textContent = String(savedCount);
       dom.pgnSavedBadge.classList.toggle('hidden', savedCount === 0);
@@ -1874,10 +1901,24 @@
       dom.btnCopyPgn.disabled = total === 0 && !hasCustomStart;
     }
     if (dom.pgnActiveBanner && dom.pgnActiveTitle) {
-      const showBanner = Boolean(state.pgn.activeTitle) && !isPuzzleActive();
+      const liveElo = !isPuzzleActive() && total >= 2 ? computeLiveGameElo() : null;
+      const hasElo = Boolean(liveElo && liveElo.white && liveElo.black);
+      const showBanner = !isPuzzleActive() && (Boolean(state.pgn.activeTitle) || hasElo);
       dom.pgnActiveBanner.classList.toggle('hidden', !showBanner);
+      dom.pgnActiveBanner.classList.toggle('is-external', !isSelf);
       if (showBanner) {
-        dom.pgnActiveTitle.textContent = t('pgnActiveLoaded', { title: state.pgn.activeTitle });
+        dom.pgnActiveTitle.textContent = state.pgn.activeTitle
+          ? t('pgnActiveLoaded', { title: state.pgn.activeTitle })
+          : t('pgnLiveEloLabel');
+        if (dom.historyEloPill) {
+          dom.historyEloPill.classList.toggle('hidden', !hasElo);
+          if (hasElo) {
+            dom.historyEloPill.textContent = `♔ ${liveElo.white.elo} · ♚ ${liveElo.black.elo}`;
+          }
+        }
+        if (dom.btnPgnActiveEdit) {
+          dom.btnPgnActiveEdit.classList.toggle('hidden', !state.pgn.activeTitle);
+        }
       }
     }
     if (dom.historyReplayBar) dom.historyReplayBar.classList.toggle('hidden', total === 0);
@@ -4159,6 +4200,54 @@
       <span>${t('gameoverStatMoves', { n: state.engine.history.length })}</span>
       <span>${t('gameoverStatRounds', { n: totalRounds })}</span>
     `;
+
+    // Estimate both players' performance Elo at the end of every game
+    const elo = computeLiveGameElo();
+    const autoSaved = autoArchiveFinishedGame(elo);
+    if (dom.gameoverEloPanel) {
+      if (elo && (elo.white || elo.black)) {
+        const renderSideCard = (side, sideData) => {
+          const ico = side === 'w' ? '♔' : '♚';
+          const name = escapeHtml(getDisplayName(side));
+          const isWinner = status.winner === side;
+          if (!sideData) {
+            return `
+              <div class="gameover-elo-card">
+                <div class="gameover-elo-player">${ico} ${name}</div>
+                <div class="gameover-elo-num">—</div>
+              </div>`;
+          }
+          const tier = escapeHtml(t(sideData.tierKey || ChessCoach.getEloRankKey(sideData.elo)));
+          const acc = escapeHtml(t('gameoverEloAcc', { acc: sideData.accuracy }));
+          return `
+            <div class="gameover-elo-card${isWinner ? ' is-winner' : ''}">
+              <div class="gameover-elo-player">${ico} ${name}</div>
+              <div class="gameover-elo-num">${sideData.elo}</div>
+              <div class="gameover-elo-meta">
+                <span class="gameover-elo-tier">${tier}</span>
+                <span class="gameover-elo-acc">${acc}</span>
+              </div>
+            </div>`;
+        };
+        dom.gameoverEloPanel.innerHTML = `
+          <div class="gameover-elo-heading">${escapeHtml(t('gameoverEloHeading'))}</div>
+          <div class="gameover-elo-grid">
+            ${renderSideCard('w', elo.white)}
+            ${renderSideCard('b', elo.black)}
+          </div>`;
+        dom.gameoverEloPanel.classList.remove('hidden');
+      } else {
+        dom.gameoverEloPanel.classList.add('hidden');
+        dom.gameoverEloPanel.innerHTML = '';
+      }
+    }
+    if (dom.gameoverArchiveNote) {
+      dom.gameoverArchiveNote.classList.toggle('hidden', !autoSaved);
+      if (autoSaved) {
+        dom.gameoverArchiveNote.textContent = t('gameoverAutoSaved');
+      }
+    }
+
     const lanLive = lanIsReady();
     dom.btnGameoverSwap.classList.toggle('hidden', !lanLive);
     dom.btnGameoverAgain.textContent = lanLive ? t('btnInviteAgain') : t('btnPlayAgain');
@@ -4202,6 +4291,9 @@
     cancelAI();
     stopClockLoop();
     state.engine.reset();
+    state.gameOrigin = 'self';
+    state.liveEloCache = { sig: '', data: null };
+    state.autoSavedGameSig = '';
     state.pgn.activeId = null;
     state.pgn.activeTitle = '';
     state.selected = null;
@@ -6707,6 +6799,95 @@
       .replace(/'/g, '&#39;');
   }
 
+  function isSelfOrigin(source) {
+    return !source || source === 'self' || source === 'saved';
+  }
+
+  function getOriginShortKey(origin) {
+    if (origin === 'import') return 'originImportShort';
+    if (origin === 'classic') return 'originClassicShort';
+    if (origin === 'custom') return 'originCustomShort';
+    if (origin === 'random') return 'originRandomShort';
+    return 'originSelfShort';
+  }
+
+  function getLiveEloSignature() {
+    const hist = state.engine.history;
+    const last = hist.length > 0 ? hist[hist.length - 1] : null;
+    const mRes = state.engine.manualResult ? state.engine.manualResult.status : '';
+    const botMeta =
+      state.mode === 'ai' || state.mode === 'teach'
+        ? `${state.humanColor}:${getActiveBotElo()}`
+        : state.mode;
+    return `${state.engine.initialFen || ''}|${hist.length}|${
+      last ? `${last.from.row},${last.from.col}-${last.to.row},${last.to.col}` : ''
+    }|${mRes}|${botMeta}`;
+  }
+
+  function computeLiveGameElo() {
+    if (typeof ChessCoach === 'undefined' || typeof ChessCoach.estimateGameElo !== 'function') return null;
+    if (state.engine.history.length === 0) return null;
+    const sig = getLiveEloSignature();
+    if (state.liveEloCache.sig === sig) return state.liveEloCache.data;
+    const isBotMode = state.mode === 'ai' || state.mode === 'teach';
+    const opts = isBotMode
+      ? { botSide: state.humanColor === 'w' ? 'b' : 'w', botElo: getActiveBotElo() }
+      : {};
+    const data = ChessCoach.estimateGameElo(state.engine, opts);
+    state.liveEloCache = { sig, data };
+    return data;
+  }
+
+  function ensureRecordElo(rec) {
+    if (!rec || typeof ChessCoach === 'undefined' || typeof ChessCoach.estimateGameElo !== 'function') {
+      return null;
+    }
+    const movesLen = Array.isArray(rec.moves) ? rec.moves.length : 0;
+    if (movesLen === 0) return null;
+    if (
+      rec.eloEstimate &&
+      rec.eloEstimate.plies === movesLen &&
+      (rec.eloEstimate.white || rec.eloEstimate.black)
+    ) {
+      return rec.eloEstimate;
+    }
+    const est = ChessCoach.estimateGameElo({
+      initialFen: rec.initialFen,
+      moves: rec.moves,
+      result: rec.result,
+    });
+    if (est) rec.eloEstimate = est;
+    return est;
+  }
+
+  function autoArchiveFinishedGame(eloData) {
+    if (isPuzzleActive() || !isSelfOrigin(state.gameOrigin)) return false;
+    if (state.engine.history.length < 2) return false;
+    const sig = getLiveEloSignature();
+    if (state.autoSavedGameSig === sig) return true;
+    state.autoSavedGameSig = sig;
+
+    const existing = state.pgn.activeId
+      ? state.pgn.records.find((r) => r.id === state.pgn.activeId)
+      : null;
+    const snap = createRecordFromCurrentGame(eloData);
+
+    if (existing) {
+      existing.moves = snap.moves;
+      existing.initialFen = snap.initialFen;
+      existing.result = snap.result;
+      existing.eloEstimate = snap.eloEstimate;
+      existing.updatedAt = Date.now();
+    } else {
+      state.pgn.records.unshift(snap);
+      state.pgn.activeId = snap.id;
+      state.pgn.activeTitle = snap.title;
+    }
+    saveSavedPgnRecords();
+    renderHistory();
+    return true;
+  }
+
   function makeRecordId() {
     return 'pgn_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
   }
@@ -6806,6 +6987,11 @@
     }
 
     state.engine = eng;
+    state.gameOrigin = (options.origin || gameObj.source || 'import') === 'saved'
+      ? 'self'
+      : options.origin || gameObj.source || 'import';
+    state.liveEloCache = { sig: '', data: null };
+    state.autoSavedGameSig = '';
     state.selected = null;
     state.legalTargets = [];
     state.teachSafetyMap = null;
@@ -6841,7 +7027,7 @@
     return true;
   }
 
-  function createRecordFromCurrentGame() {
+  function createRecordFromCurrentGame(precomputedElo) {
     const startFen = state.engine.initialFen || ChessEngine.INITIAL_FEN;
     const moves = state.engine.history.map((m) => ({
       fr: m.from.row,
@@ -6860,6 +7046,8 @@
     const white = getDisplayName('w');
     const black = getDisplayName('b');
     const title = state.pgn.activeTitle || t('pgnDefaultTitle', { white, black });
+    const source = isSelfOrigin(state.gameOrigin) ? 'self' : state.gameOrigin;
+    const eloEstimate = precomputedElo || computeLiveGameElo();
     return {
       id: makeRecordId(),
       title,
@@ -6868,9 +7056,11 @@
       result,
       date: todayDateStr(),
       note: '',
-      source: 'saved',
+      source,
+      gameMode: source === 'self' ? state.mode : undefined,
       initialFen: startFen,
       moves,
+      eloEstimate,
       updatedAt: Date.now(),
     };
   }
@@ -6887,6 +7077,7 @@
       existing.moves = snap.moves;
       existing.initialFen = snap.initialFen;
       existing.result = snap.result;
+      existing.eloEstimate = snap.eloEstimate;
       existing.updatedAt = Date.now();
       saveSavedPgnRecords();
       renderHistory();
@@ -6907,17 +7098,40 @@
 
   function renderPgnRecordsList() {
     if (!dom.pgnRecordsList) return;
-    if (dom.pgnTabRecordsCount) dom.pgnTabRecordsCount.textContent = String(state.pgn.records.length);
-    if (dom.btnPgnExportAll) dom.btnPgnExportAll.disabled = state.pgn.records.length === 0;
+    const allCount = state.pgn.records.length;
+    const selfCount = state.pgn.records.filter((r) => isSelfOrigin(r.source)).length;
+    const extCount = allCount - selfCount;
+
+    if (dom.pgnTabRecordsCount) dom.pgnTabRecordsCount.textContent = String(allCount);
+    if (dom.btnPgnExportAll) dom.btnPgnExportAll.disabled = allCount === 0;
+    if (dom.pgnOriginFilters) {
+      dom.pgnOriginFilters.querySelectorAll('.pgn-filter-chip[data-origin-filter]').forEach((btn) => {
+        const f = btn.dataset.originFilter;
+        btn.classList.toggle('active', f === state.pgn.originFilter);
+        const label =
+          f === 'self'
+            ? `${t('pgnFilterSelf')} (${selfCount})`
+            : f === 'external'
+              ? `${t('pgnFilterExternal')} (${extCount})`
+              : `${t('pgnFilterAll')} (${allCount})`;
+        btn.textContent = label;
+      });
+    }
+
+    const originFiltered = state.pgn.records.filter((r) => {
+      if (state.pgn.originFilter === 'self') return isSelfOrigin(r.source);
+      if (state.pgn.originFilter === 'external') return !isSelfOrigin(r.source);
+      return true;
+    });
 
     const q = (state.pgn.search || '').trim().toLowerCase();
     const list = q
-      ? state.pgn.records.filter((r) =>
+      ? originFiltered.filter((r) =>
           `${r.title || ''} ${r.white || ''} ${r.black || ''} ${r.note || ''}`.toLowerCase().includes(q)
         )
-      : state.pgn.records;
+      : originFiltered;
 
-    if (state.pgn.records.length === 0) {
+    if (allCount === 0) {
       dom.pgnRecordsList.innerHTML = `<div class="pgn-empty-card">${escapeHtml(t('pgnEmptyRecords'))}</div>`;
       return;
     }
@@ -6926,19 +7140,45 @@
       return;
     }
 
+    let backfilled = false;
     dom.pgnRecordsList.innerHTML = list
       .map((rec) => {
-        const srcKey = `pgnSource_${rec.source || 'saved'}`;
-        const srcLabel = ChessI18n.MESSAGES.zh[srcKey] ? t(srcKey) : t('pgnSource_saved');
+        const hadElo = Boolean(rec.eloEstimate && rec.eloEstimate.plies === (rec.moves || []).length);
+        const elo = ensureRecordElo(rec);
+        if (!hadElo && elo) backfilled = true;
+
+        const selfRec = isSelfOrigin(rec.source);
+        const srcKey = selfRec ? 'pgnSource_self' : `pgnSource_${rec.source || 'import'}`;
+        const srcLabel = ChessI18n.MESSAGES.zh[srcKey] ? t(srcKey) : t('pgnSource_self');
+        const modeMeta = rec.gameMode && MODE_UI_META[rec.gameMode] ? MODE_UI_META[rec.gameMode] : null;
+        const modePillHtml =
+          selfRec && modeMeta
+            ? `<span class="pgn-meta-pill">${modeMeta.icon} ${escapeHtml(t(modeMeta.key))}</span>`
+            : '';
         const white = escapeHtml(rec.white || ChessI18n.sideName('w'));
         const black = escapeHtml(rec.black || ChessI18n.sideName('b'));
         const movesCount = Array.isArray(rec.moves) ? rec.moves.length : 0;
         const noteHtml = rec.note ? `<p class="pgn-record-note">${escapeHtml(rec.note)}</p>` : '';
+
+        let eloHtml = '';
+        if (elo && (elo.white || elo.black)) {
+          const wPart = elo.white
+            ? `<span class="pgn-elo-tag">♔ <strong>${elo.white.elo}</strong> <small>(${elo.white.accuracy}%)</small></span>`
+            : '';
+          const bPart = elo.black
+            ? `<span class="pgn-elo-tag">♚ <strong>${elo.black.elo}</strong> <small>(${elo.black.accuracy}%)</small></span>`
+            : '';
+          eloHtml = `<div class="pgn-elo-strip"><span>${escapeHtml(t('pgnRecordEloLabel'))}</span>${wPart}${bPart}</div>`;
+        } else {
+          eloHtml = `<div class="pgn-elo-strip"><span>${escapeHtml(t('pgnRecordEloLabel'))}</span><span>${escapeHtml(t('pgnNoEloYet'))}</span></div>`;
+        }
+
         return `
-          <div class="pgn-record-card" data-record-id="${escapeHtml(rec.id)}">
+          <div class="pgn-record-card${selfRec ? '' : ' is-external'}" data-record-id="${escapeHtml(rec.id)}">
             <div class="pgn-record-top">
               <span class="pgn-record-title">${escapeHtml(rec.title || 'Chess Game')}</span>
-              <span class="pgn-meta-pill is-source">${escapeHtml(srcLabel)}</span>
+              <span class="pgn-meta-pill ${selfRec ? 'is-self' : 'is-source'}">${escapeHtml(srcLabel)}</span>
+              ${modePillHtml}
               <span class="pgn-meta-pill is-result">${escapeHtml(rec.result || '*')}</span>
               <span class="pgn-meta-pill">${escapeHtml(t('pgnMovesCount', { n: movesCount }))}</span>
             </div>
@@ -6946,6 +7186,7 @@
               <span>♔ ${white} vs ♚ ${black}</span>
               <span>${escapeHtml(rec.date || '')}</span>
             </div>
+            ${eloHtml}
             ${noteHtml}
             <div class="pgn-record-actions">
               <button type="button" class="action-btn action-primary pgn-mini-btn" data-rec-act="load">${escapeHtml(t('pgnCardLoad'))}</button>
@@ -6956,6 +7197,10 @@
           </div>`;
       })
       .join('');
+
+    if (backfilled) {
+      saveSavedPgnRecords();
+    }
   }
 
   function renderPgnClassicsList() {
@@ -6984,6 +7229,20 @@
               : g.category === 'brilliancy'
                 ? 'pgnCatBrilliancy'
                 : 'pgnCatOpenings';
+
+        let cElo = state.pgn.classicEloCache[g.id];
+        if (!cElo && typeof ChessCoach !== 'undefined' && ChessCoach.estimateGameElo) {
+          const parsed = ChessPGNLibrary.parsePGN(g.pgn);
+          if (parsed.ok) {
+            cElo = ChessCoach.estimateGameElo(parsed);
+            state.pgn.classicEloCache[g.id] = cElo;
+          }
+        }
+        const classicEloHtml =
+          cElo && cElo.white && cElo.black
+            ? `<div class="pgn-classic-elo"><span>🎯 Elo:</span><span>♔ ${cElo.white.elo} (${cElo.white.accuracy}%)</span><span>·</span><span>♚ ${cElo.black.elo} (${cElo.black.accuracy}%)</span></div>`
+            : '';
+
         return `
           <div class="pgn-classic-card" data-classic-id="${escapeHtml(g.id)}">
             <div class="pgn-classic-head">
@@ -6992,6 +7251,7 @@
             </div>
             <h4 class="pgn-classic-title">${escapeHtml(title)}</h4>
             <div class="pgn-classic-players">${escapeHtml(g.white)} vs ${escapeHtml(g.black)} · ${escapeHtml(g.year)}</div>
+            ${classicEloHtml}
             <p class="pgn-classic-lesson">${escapeHtml(lesson)}</p>
             <div class="pgn-classic-actions">
               <button type="button" class="action-btn action-primary pgn-mini-btn" data-classic-act="play">${escapeHtml(t('pgnClassicPlayBtn'))}</button>
@@ -7061,24 +7321,28 @@
       });
 
     if (saveToLibrary) {
-      const added = multi.map((g, idx) => ({
-        id: makeRecordId() + '_' + idx,
-        title:
-          g.title ||
-          t('pgnDefaultTitle', {
-            white: g.white || ChessI18n.sideName('w'),
-            black: g.black || ChessI18n.sideName('b'),
-          }),
-        white: g.white || ChessI18n.sideName('w'),
-        black: g.black || ChessI18n.sideName('b'),
-        result: g.result || '*',
-        date: g.date || todayDateStr(),
-        note: '',
-        source: 'import',
-        initialFen: g.initialFen,
-        moves: g.moves,
-        updatedAt: Date.now() - idx,
-      }));
+      const added = multi.map((g, idx) => {
+        const rec = {
+          id: makeRecordId() + '_' + idx,
+          title:
+            g.title ||
+            t('pgnDefaultTitle', {
+              white: g.white || ChessI18n.sideName('w'),
+              black: g.black || ChessI18n.sideName('b'),
+            }),
+          white: g.white || ChessI18n.sideName('w'),
+          black: g.black || ChessI18n.sideName('b'),
+          result: g.result || '*',
+          date: g.date || todayDateStr(),
+          note: '',
+          source: 'import',
+          initialFen: g.initialFen,
+          moves: g.moves,
+          updatedAt: Date.now() - idx,
+        };
+        ensureRecordElo(rec);
+        return rec;
+      });
       state.pgn.records = added.concat(state.pgn.records).slice(0, 120);
       saveSavedPgnRecords();
       renderHistory();
@@ -7094,10 +7358,11 @@
         white: first.white,
         black: first.black,
         result: first.result,
+        source: 'import',
         initialFen: first.initialFen,
         moves: first.moves,
       },
-      { startAtZero: first.moves.length > 0 }
+      { startAtZero: first.moves.length > 0, origin: 'import' }
     );
     if (ok) {
       closePgnModal();
@@ -7295,6 +7560,7 @@
       return;
     }
     const rec = check.record;
+    ensureRecordElo(rec);
     if (saveToLibrary) {
       const existingIdx = state.pgn.editingId
         ? state.pgn.records.findIndex((r) => r.id === state.pgn.editingId)
@@ -7302,6 +7568,7 @@
       if (existingIdx >= 0) {
         const prev = state.pgn.records[existingIdx];
         rec.source = prev.source || 'custom';
+        rec.gameMode = prev.gameMode;
         rec.date = prev.date || rec.date;
         state.pgn.records[existingIdx] = rec;
         if (state.pgn.activeId === rec.id) state.pgn.activeTitle = rec.title;
@@ -7320,7 +7587,10 @@
       return;
     }
 
-    const ok = loadPgnGameOntoBoard(rec, { startAtZero: rec.moves.length > 0 });
+    const ok = loadPgnGameOntoBoard(rec, {
+      startAtZero: rec.moves.length > 0,
+      origin: rec.source || 'custom',
+    });
     if (ok) {
       closePgnModal();
       showToast(t('pgnImportOkLoaded', { title: rec.title, moves: rec.moves.length }), 'ok');
@@ -7342,11 +7612,12 @@
           white,
           black,
           result: gen.result,
+          source: 'random',
           initialFen: gen.initialFen,
           moves: gen.moves,
           note: t('pgnRandomToast', { opening: gen.openingName, moves: gen.moves.length }),
         },
-        { startAtZero: true }
+        { startAtZero: true, origin: 'random' }
       );
       if (ok) {
         closePgnModal();
@@ -7425,6 +7696,14 @@
     if (dom.pgnSearchInput) {
       dom.pgnSearchInput.addEventListener('input', () => {
         state.pgn.search = dom.pgnSearchInput.value;
+        renderPgnRecordsList();
+      });
+    }
+    if (dom.pgnOriginFilters) {
+      dom.pgnOriginFilters.addEventListener('click', (e) => {
+        const chip = e.target.closest('.pgn-filter-chip[data-origin-filter]');
+        if (!chip) return;
+        state.pgn.originFilter = chip.dataset.originFilter;
         renderPgnRecordsList();
       });
     }
@@ -7517,11 +7796,12 @@
               white: game.white,
               black: game.black,
               result: game.result,
+              source: 'classic',
               note: lesson,
               initialFen: parsed.initialFen,
               moves: parsed.moves,
             },
-            { startAtZero: true }
+            { startAtZero: true, origin: 'classic' }
           );
           if (ok) {
             closePgnModal();
@@ -7541,6 +7821,7 @@
             moves: parsed.moves,
             updatedAt: Date.now(),
           };
+          ensureRecordElo(rec);
           state.pgn.records.unshift(rec);
           saveSavedPgnRecords();
           renderHistory();
