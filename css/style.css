@@ -6184,6 +6184,7 @@ body.hide-zh-labels .piece-zh-tag {
 
   .board-stage {
     position: static;
+    align-self: center;
     order: 1;
     width: 100%;
     max-width: 620px;
@@ -6253,7 +6254,8 @@ body.hide-zh-labels .piece-zh-tag {
   }
 
   .brand-text h1 {
-    font-size: 14.5px;
+    font-size: 13.5px;
+    letter-spacing: -0.01em;
   }
 
   .brand-sub {
@@ -6279,8 +6281,13 @@ body.hide-zh-labels .piece-zh-tag {
   .top-actions {
     flex-wrap: nowrap;
     justify-content: flex-end;
-    gap: 4px;
+    gap: 3px;
     margin-left: auto;
+  }
+
+  .top-actions .top-menu-btn {
+    padding: 0 5px;
+    gap: 2px;
   }
 
   #theme-picker-label,
