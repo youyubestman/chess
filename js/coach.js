@@ -1397,8 +1397,259 @@
     return computeEloFromPositionEvals(whiteCpTimeline, timeline, Object.assign({}, opts, { source: 'fast' }));
   }
 
+  // =========================================================
+  // AI Coach Model Pricing & Per-Game Token / USD Cost Tracker
+  // Standard OpenAI API USD prices per 1M tokens (or per minute for Whisper)
+  // =========================================================
+  const AI_MODEL_PRICING = [
+    { prefix: 'gpt-6.3-astra', inputPer1M: 8.0, cachedInputPer1M: 0.4, outputPer1M: 40.0 },
+    { prefix: 'gpt-6.2-sol', inputPer1M: 2.0, cachedInputPer1M: 0.2, outputPer1M: 10.0 },
+    { prefix: 'gpt-6.1-terra', inputPer1M: 1.0, cachedInputPer1M: 0.05, outputPer1M: 5.0 },
+    { prefix: 'gpt-6-luna', inputPer1M: 0.1, cachedInputPer1M: 0.025, outputPer1M: 0.5 },
+    { prefix: 'gpt-5.4', inputPer1M: 2.5, cachedInputPer1M: 0.25, outputPer1M: 15.0 },
+    { prefix: 'gpt-5-mini', inputPer1M: 0.25, cachedInputPer1M: 0.025, outputPer1M: 2.0 },
+    { prefix: 'gpt-5-nano', inputPer1M: 0.05, cachedInputPer1M: 0.005, outputPer1M: 0.4 },
+    { prefix: 'gpt-5', inputPer1M: 1.25, cachedInputPer1M: 0.125, outputPer1M: 10.0 },
+    { prefix: 'gpt-4o-mini-transcribe', inputPer1M: 3.0, cachedInputPer1M: 1.25, outputPer1M: 5.0 },
+    { prefix: 'gpt-4o-transcribe', inputPer1M: 6.0, cachedInputPer1M: 2.5, outputPer1M: 10.0 },
+    { prefix: 'gpt-4.1-nano', inputPer1M: 0.1, cachedInputPer1M: 0.025, outputPer1M: 0.4 },
+    { prefix: 'gpt-4.1-mini', inputPer1M: 0.4, cachedInputPer1M: 0.1, outputPer1M: 1.6 },
+    { prefix: 'gpt-4.1', inputPer1M: 2.0, cachedInputPer1M: 0.5, outputPer1M: 8.0 },
+    { prefix: 'gpt-4o-mini', inputPer1M: 0.15, cachedInputPer1M: 0.075, outputPer1M: 0.6 },
+    { prefix: 'gpt-4o', inputPer1M: 2.5, cachedInputPer1M: 1.25, outputPer1M: 10.0 },
+    { prefix: 'o4-mini', inputPer1M: 1.1, cachedInputPer1M: 0.275, outputPer1M: 4.4 },
+    { prefix: 'o3-mini', inputPer1M: 1.1, cachedInputPer1M: 0.275, outputPer1M: 4.4 },
+    { prefix: 'o3', inputPer1M: 2.0, cachedInputPer1M: 0.5, outputPer1M: 8.0 },
+    { prefix: 'deepseek-reasoner', inputPer1M: 0.55, cachedInputPer1M: 0.14, outputPer1M: 2.19 },
+    { prefix: 'deepseek-chat', inputPer1M: 0.27, cachedInputPer1M: 0.07, outputPer1M: 1.1 },
+    { prefix: 'whisper-1', inputPer1M: 0, cachedInputPer1M: 0, outputPer1M: 0, perMinuteUsd: 0.006 },
+  ];
+
+  const DEFAULT_CUSTOM_MODEL_PRICING = {
+    inputPer1M: 0.5,
+    cachedInputPer1M: 0.125,
+    outputPer1M: 2.0,
+    perMinuteUsd: 0,
+    isFallbackRate: true,
+  };
+
+  function resolveModelPricing(modelId, customPrices) {
+    const rawId = String(modelId || 'gpt-6-luna').trim() || 'gpt-6-luna';
+    const norm = rawId.toLowerCase();
+
+    // Optional explicit user override for custom models (USD per 1M tokens)
+    if (customPrices && typeof customPrices === 'object') {
+      const cIn = Number(customPrices.inputPer1M);
+      const cOut = Number(customPrices.outputPer1M);
+      if (Number.isFinite(cIn) && cIn >= 0 && Number.isFinite(cOut) && cOut >= 0 && (cIn > 0 || cOut > 0)) {
+        return {
+          model: rawId,
+          inputPer1M: cIn,
+          cachedInputPer1M: Number.isFinite(Number(customPrices.cachedInputPer1M))
+            ? Math.max(0, Number(customPrices.cachedInputPer1M))
+            : Number((cIn * 0.25).toFixed(4)),
+          outputPer1M: cOut,
+          perMinuteUsd: 0,
+          isCustomRate: true,
+          isFallbackRate: false,
+        };
+      }
+    }
+
+    // Match longest/most-specific known model prefix first
+    for (let i = 0; i < AI_MODEL_PRICING.length; i++) {
+      const item = AI_MODEL_PRICING[i];
+      if (norm === item.prefix || norm.startsWith(item.prefix + '-') || norm.startsWith(item.prefix + ':') || norm.endsWith('/' + item.prefix)) {
+        return {
+          model: rawId,
+          inputPer1M: item.inputPer1M,
+          cachedInputPer1M: item.cachedInputPer1M,
+          outputPer1M: item.outputPer1M,
+          perMinuteUsd: item.perMinuteUsd || 0,
+          isCustomRate: false,
+          isFallbackRate: false,
+        };
+      }
+    }
+
+    return Object.assign({ model: rawId, isCustomRate: false }, DEFAULT_CUSTOM_MODEL_PRICING);
+  }
+
+  function calculateCallCostUsd(modelId, usage, customPrices) {
+    const rate = resolveModelPricing(modelId, customPrices);
+    const u = usage && typeof usage === 'object' ? usage : {};
+    const inputTokens = Math.max(0, Math.round(Number(u.inputTokens) || 0));
+    const cachedTokens = Math.max(0, Math.min(inputTokens, Math.round(Number(u.cachedTokens) || 0)));
+    const outputTokens = Math.max(0, Math.round(Number(u.outputTokens) || 0));
+    const totalTokens = Math.max(inputTokens + outputTokens, Math.round(Number(u.totalTokens) || 0));
+    const durationSec = Math.max(0, Number(u.durationSec) || 0);
+
+    let costUsd = 0;
+    if (rate.perMinuteUsd > 0 && durationSec > 0 && totalTokens === 0) {
+      costUsd = (durationSec / 60) * rate.perMinuteUsd;
+    } else {
+      const uncachedInput = Math.max(0, inputTokens - cachedTokens);
+      const cachedRate = Number.isFinite(rate.cachedInputPer1M) ? rate.cachedInputPer1M : rate.inputPer1M;
+      costUsd =
+        (uncachedInput * rate.inputPer1M + cachedTokens * cachedRate + outputTokens * rate.outputPer1M) /
+        1000000;
+    }
+
+    return {
+      costUsd: Math.max(0, Number(costUsd) || 0),
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      totalTokens,
+      durationSec,
+      rate,
+    };
+  }
+
+  function createEmptyAiUsage() {
+    return {
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      totalTokens: 0,
+      costUsd: 0,
+      primaryModel: '',
+      models: {},
+      estimated: false,
+    };
+  }
+
+  function cloneAiUsage(raw) {
+    if (!raw || typeof raw !== 'object') return createEmptyAiUsage();
+    const out = createEmptyAiUsage();
+    out.calls = Math.max(0, Math.round(Number(raw.calls) || 0));
+    out.inputTokens = Math.max(0, Math.round(Number(raw.inputTokens) || 0));
+    out.outputTokens = Math.max(0, Math.round(Number(raw.outputTokens) || 0));
+    out.cachedTokens = Math.max(0, Math.round(Number(raw.cachedTokens) || 0));
+    out.totalTokens = Math.max(out.inputTokens + out.outputTokens, Math.round(Number(raw.totalTokens) || 0));
+    out.costUsd = Math.max(0, Number(raw.costUsd) || 0);
+    out.primaryModel = typeof raw.primaryModel === 'string' ? raw.primaryModel : '';
+    out.estimated = Boolean(raw.estimated);
+    if (raw.models && typeof raw.models === 'object') {
+      const keys = Object.keys(raw.models);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        const m = raw.models[k];
+        if (!m || typeof m !== 'object') continue;
+        out.models[k] = {
+          model: String(m.model || k),
+          calls: Math.max(0, Math.round(Number(m.calls) || 0)),
+          inputTokens: Math.max(0, Math.round(Number(m.inputTokens) || 0)),
+          outputTokens: Math.max(0, Math.round(Number(m.outputTokens) || 0)),
+          cachedTokens: Math.max(0, Math.round(Number(m.cachedTokens) || 0)),
+          totalTokens: Math.max(0, Math.round(Number(m.totalTokens) || 0)),
+          durationSec: Math.max(0, Number(m.durationSec) || 0),
+          inputPer1M: Number(m.inputPer1M) || 0,
+          cachedInputPer1M: Number(m.cachedInputPer1M) || 0,
+          outputPer1M: Number(m.outputPer1M) || 0,
+          perMinuteUsd: Number(m.perMinuteUsd) || 0,
+          costUsd: Math.max(0, Number(m.costUsd) || 0),
+          isFallbackRate: Boolean(m.isFallbackRate),
+        };
+      }
+    }
+    return out;
+  }
+
+  function recordAiUsageCall(existingUsage, modelId, usage, customPrices) {
+    const acc = cloneAiUsage(existingUsage);
+    const key = String(modelId || 'gpt-6-luna').trim() || 'gpt-6-luna';
+    const calc = calculateCallCostUsd(key, usage, customPrices);
+
+    acc.calls += 1;
+    acc.inputTokens += calc.inputTokens;
+    acc.outputTokens += calc.outputTokens;
+    acc.cachedTokens += calc.cachedTokens;
+    acc.totalTokens += calc.totalTokens;
+    acc.costUsd = Number((acc.costUsd + calc.costUsd).toFixed(8));
+    if (usage && usage.estimated) acc.estimated = true;
+
+    const bucket = acc.models[key] || {
+      model: key,
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      totalTokens: 0,
+      durationSec: 0,
+      inputPer1M: calc.rate.inputPer1M,
+      cachedInputPer1M: calc.rate.cachedInputPer1M,
+      outputPer1M: calc.rate.outputPer1M,
+      perMinuteUsd: calc.rate.perMinuteUsd || 0,
+      costUsd: 0,
+      isFallbackRate: Boolean(calc.rate.isFallbackRate),
+    };
+    bucket.calls += 1;
+    bucket.inputTokens += calc.inputTokens;
+    bucket.outputTokens += calc.outputTokens;
+    bucket.cachedTokens += calc.cachedTokens;
+    bucket.totalTokens += calc.totalTokens;
+    bucket.durationSec = Number((bucket.durationSec + calc.durationSec).toFixed(2));
+    bucket.inputPer1M = calc.rate.inputPer1M;
+    bucket.cachedInputPer1M = calc.rate.cachedInputPer1M;
+    bucket.outputPer1M = calc.rate.outputPer1M;
+    bucket.perMinuteUsd = calc.rate.perMinuteUsd || 0;
+    bucket.costUsd = Number((bucket.costUsd + calc.costUsd).toFixed(8));
+    bucket.isFallbackRate = Boolean(calc.rate.isFallbackRate);
+    acc.models[key] = bucket;
+
+    // Set primaryModel to the non-STT model with the most tokens (or latest model)
+    let bestModel = key;
+    let bestTokens = -1;
+    const allKeys = Object.keys(acc.models);
+    for (let i = 0; i < allKeys.length; i++) {
+      const mk = allKeys[i];
+      const entry = acc.models[mk];
+      const isStt = mk.includes('transcribe') || mk.includes('whisper');
+      const score = (isStt ? 0 : 100000000) + entry.totalTokens;
+      if (score > bestTokens) {
+        bestTokens = score;
+        bestModel = mk;
+      }
+    }
+    acc.primaryModel = bestModel;
+    return acc;
+  }
+
+  function formatUsdCost(rawUsd) {
+    const n = Math.max(0, Number(rawUsd) || 0);
+    if (n === 0) return '$0.00';
+    if (n < 0.0001) return `$${n.toFixed(5)}`;
+    if (n < 0.1) return `$${n.toFixed(4)}`;
+    if (n < 1) return `$${n.toFixed(3)}`;
+    return `$${n.toFixed(2)}`;
+  }
+
+  function formatModelUnitPrice(rateOrModel) {
+    if (!rateOrModel) return '';
+    const r = typeof rateOrModel === 'string' ? resolveModelPricing(rateOrModel) : rateOrModel;
+    if (r.perMinuteUsd > 0 && !(r.inputPer1M > 0 || r.outputPer1M > 0)) {
+      return `$${Number(r.perMinuteUsd).toFixed(3)}/min`;
+    }
+    const fmt = (v) => {
+      const num = Number(v) || 0;
+      if (num === 0) return '0';
+      if (num >= 1 && Math.abs(num - Math.round(num)) < 0.001) return String(Math.round(num));
+      if (num >= 0.01) return num.toFixed(2);
+      return num.toFixed(3).replace(/0+$/, '');
+    };
+    return `$${fmt(r.inputPer1M)} / $${fmt(r.outputPer1M)} / 1M`;
+  }
+
+  function formatTokenCount(raw) {
+    const n = Math.max(0, Math.round(Number(raw) || 0));
+    return n.toLocaleString('en-US');
+  }
+
   const ChessCoach = {
     ELO_MODEL_VERSION,
+    AI_MODEL_PRICING,
     evaluateMove,
     pickFreshSeed,
     classifyTargetsForSquare,
@@ -1411,6 +1662,14 @@
     cpToWinPct,
     winLossToMoveAccuracy,
     getEloRankKey,
+    resolveModelPricing,
+    calculateCallCostUsd,
+    createEmptyAiUsage,
+    cloneAiUsage,
+    recordAiUsageCall,
+    formatUsdCost,
+    formatModelUnitPrice,
+    formatTokenCount,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

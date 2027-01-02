@@ -335,15 +335,57 @@ export async function POST(request) {
       throw new Error('Empty completion from OpenAI');
     }
 
+    const rawUsage = data?.usage && typeof data.usage === 'object' ? data.usage : null;
+    const promptChars = messages.reduce((sum, m) => sum + String(m.content || '').length, 0);
+    const hasApiUsage = Boolean(
+      rawUsage &&
+        (Number.isFinite(Number(rawUsage.prompt_tokens)) ||
+          Number.isFinite(Number(rawUsage.input_tokens)) ||
+          Number.isFinite(Number(rawUsage.total_tokens)))
+    );
+    const inputTokens = hasApiUsage
+      ? Math.max(0, Math.round(Number(rawUsage.prompt_tokens ?? rawUsage.input_tokens) || 0))
+      : Math.max(1, Math.ceil(promptChars / 3.2));
+    const outputTokens = hasApiUsage
+      ? Math.max(0, Math.round(Number(rawUsage.completion_tokens ?? rawUsage.output_tokens) || 0))
+      : Math.max(1, Math.ceil(String(rawContent || '').length / 2.6));
+    const cachedTokens = hasApiUsage
+      ? Math.max(
+          0,
+          Math.min(
+            inputTokens,
+            Math.round(Number(rawUsage.prompt_tokens_details?.cached_tokens ?? rawUsage.input_tokens_details?.cached_tokens) || 0)
+          )
+        )
+      : 0;
+    const reasoningTokens = hasApiUsage
+      ? Math.max(0, Math.round(Number(rawUsage.completion_tokens_details?.reasoning_tokens) || 0))
+      : 0;
+    const totalTokens = hasApiUsage && Number.isFinite(Number(rawUsage.total_tokens))
+      ? Math.max(inputTokens + outputTokens, Math.round(Number(rawUsage.total_tokens)))
+      : inputTokens + outputTokens;
+
+    const usage = {
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      reasoningTokens,
+      totalTokens,
+      estimated: !hasApiUsage,
+    };
+
     const durationMs = Math.round(performance.now() - startedAt);
     metric('coach.requests', 1, { outcome: 'success', mode, lang, source: cfg.source });
     metric('coach.duration_ms', durationMs, { outcome: 'success', mode, lang, source: cfg.source });
+    metric('coach.tokens', usage.totalTokens, { mode, source: cfg.source, model: cfg.model });
 
     return Response.json(
       {
         reply,
         model: cfg.model,
+        responseModel: typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : cfg.model,
         provider: cfg.source === 'byok' ? 'openai-byok' : 'openai',
+        usage,
       },
       {
         status: 200,

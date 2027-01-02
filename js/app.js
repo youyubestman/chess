@@ -102,7 +102,7 @@
     coachAiStatus: 'unknown', // 'unknown' | 'enabled' | 'disabled'
     coachAiServerEnabled: false,
     coachAiServerModel: '',
-    coachAiLocal: { apiKey: '', model: '', baseUrl: '' },
+    coachAiLocal: { apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' },
     coachAiSessionOnly: false,
     coachAiModel: '',
     aiModelDraft: DEFAULT_AI_MODEL,
@@ -113,6 +113,12 @@
     coachPokeCount: 0,
     coachChatHistory: [], // last 6 Q&A turns [{ role, text }]
     coachVisuals: { arrows: [], squares: [] }, // SVG arrows & highlights extracted from AI coach reply
+    gameAiUsage:
+      typeof ChessCoach !== 'undefined' && ChessCoach.createEmptyAiUsage
+        ? ChessCoach.createEmptyAiUsage()
+        : { calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: 0, primaryModel: '', models: {}, estimated: false },
+    coachUsageExpanded: false,
+    coachUsagePulseTimer: null,
     sfEvalCache: { fen: '', cp: null, bestMove: null },
     evalBar: { scoreType: 'cp', scoreValue: 0, fen: '', source: 'local' }, // always White's perspective
     puzzle: {
@@ -273,6 +279,12 @@
     coachMicLabel: document.getElementById('coach-mic-label'),
     coachAskInput: document.getElementById('coach-ask-input'),
     btnCoachAsk: document.getElementById('btn-coach-ask'),
+    coachUsageWrap: document.getElementById('coach-usage-wrap'),
+    coachUsageBar: document.getElementById('coach-usage-bar'),
+    coachUsageModel: document.getElementById('coach-usage-model'),
+    coachUsageTokens: document.getElementById('coach-usage-tokens'),
+    coachUsageCost: document.getElementById('coach-usage-cost'),
+    coachUsageDetails: document.getElementById('coach-usage-details'),
     aiSettingsModal: document.getElementById('ai-settings-modal'),
     btnAiSettingsClose: document.getElementById('btn-ai-settings-close'),
     aiKeyInput: document.getElementById('ai-key-input'),
@@ -285,6 +297,10 @@
     aiModelTriggerBadge: document.getElementById('ai-model-trigger-badge'),
     aiModelPopover: document.getElementById('ai-model-popover'),
     aiModelCustomInput: document.getElementById('ai-model-custom-input'),
+    aiPriceHint: document.getElementById('ai-price-hint'),
+    aiCustomPriceRow: document.getElementById('ai-custom-price-row'),
+    aiCustomInPrice: document.getElementById('ai-custom-in-price'),
+    aiCustomOutPrice: document.getElementById('ai-custom-out-price'),
     aiBaseUrlInput: document.getElementById('ai-baseurl-input'),
     aiSessionOnly: document.getElementById('ai-session-only'),
     aiSettingsStatus: document.getElementById('ai-settings-status'),
@@ -445,6 +461,7 @@
     gameoverReason: document.getElementById('gameover-reason'),
     gameoverStats: document.getElementById('gameover-stats'),
     gameoverEloPanel: document.getElementById('gameover-elo-panel'),
+    gameoverAiUsage: document.getElementById('gameover-ai-usage'),
     gameoverArchiveNote: document.getElementById('gameover-archive-note'),
     btnGameoverReview: document.getElementById('btn-gameover-review'),
     btnGameoverAgain: document.getElementById('btn-gameover-again'),
@@ -652,6 +669,10 @@
           gameEndedAt: state.gameEndedAt || null,
           activeId: state.pgn.activeId || null,
           activeTitle: state.pgn.activeTitle || '',
+          aiUsage:
+            state.gameAiUsage && (state.gameAiUsage.calls > 0 || state.gameAiUsage.totalTokens > 0)
+              ? state.gameAiUsage
+              : null,
           moves,
           manualResult: state.engine.manualResult,
         })
@@ -693,6 +714,10 @@
       }
       state.gameStartedAt = Number.isFinite(Number(data.gameStartedAt)) ? Number(data.gameStartedAt) : null;
       state.gameEndedAt = Number.isFinite(Number(data.gameEndedAt)) ? Number(data.gameEndedAt) : null;
+      state.gameAiUsage =
+        data.aiUsage && typeof ChessCoach !== 'undefined' && ChessCoach.cloneAiUsage
+          ? ChessCoach.cloneAiUsage(data.aiUsage)
+          : ChessCoach.createEmptyAiUsage();
 
       const startFen = typeof data.initialFen === 'string' && data.initialFen.trim() ? data.initialFen.trim() : ChessEngine.INITIAL_FEN;
       state.engine = new ChessEngine(startFen);
@@ -2079,7 +2104,7 @@
   }
 
   function loadLocalAiConfig() {
-    state.coachAiLocal = { apiKey: '', model: '', baseUrl: '' };
+    state.coachAiLocal = { apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' };
     state.coachAiSessionOnly = false;
     try {
       let raw = null;
@@ -2098,6 +2123,14 @@
             apiKey: typeof data.apiKey === 'string' ? data.apiKey.trim().slice(0, 256) : '',
             model: typeof data.model === 'string' ? data.model.trim().slice(0, 80) : '',
             baseUrl: typeof data.baseUrl === 'string' ? data.baseUrl.trim().slice(0, 240) : '',
+            customInPrice:
+              data.customInPrice !== undefined && data.customInPrice !== null && String(data.customInPrice).trim() !== ''
+                ? String(data.customInPrice).trim().slice(0, 16)
+                : '',
+            customOutPrice:
+              data.customOutPrice !== undefined && data.customOutPrice !== null && String(data.customOutPrice).trim() !== ''
+                ? String(data.customOutPrice).trim().slice(0, 16)
+                : '',
           };
           state.coachAiSessionOnly = fromSession;
         }
@@ -2111,9 +2144,23 @@
       apiKey: (cfg && cfg.apiKey ? String(cfg.apiKey) : '').trim().slice(0, 256),
       model: (cfg && cfg.model ? String(cfg.model) : '').trim().slice(0, 80),
       baseUrl: (cfg && cfg.baseUrl ? String(cfg.baseUrl) : '').trim().slice(0, 240),
+      customInPrice:
+        cfg && cfg.customInPrice !== undefined && cfg.customInPrice !== null && String(cfg.customInPrice).trim() !== ''
+          ? String(cfg.customInPrice).trim().slice(0, 16)
+          : '',
+      customOutPrice:
+        cfg && cfg.customOutPrice !== undefined && cfg.customOutPrice !== null && String(cfg.customOutPrice).trim() !== ''
+          ? String(cfg.customOutPrice).trim().slice(0, 16)
+          : '',
     };
     state.coachAiSessionOnly = Boolean(sessionOnly);
-    const hasAny = Boolean(state.coachAiLocal.apiKey || state.coachAiLocal.model || state.coachAiLocal.baseUrl);
+    const hasAny = Boolean(
+      state.coachAiLocal.apiKey ||
+        state.coachAiLocal.model ||
+        state.coachAiLocal.baseUrl ||
+        state.coachAiLocal.customInPrice ||
+        state.coachAiLocal.customOutPrice
+    );
     try {
       localStorage.removeItem(STORAGE_AI_KEY);
     } catch (_) {}
@@ -2172,6 +2219,195 @@
     if (dom.btnCoachAiSettings) {
       dom.btnCoachAiSettings.classList.toggle('has-key', hasKey);
     }
+    renderCoachUsageBar(false);
+  }
+
+  function getActiveAiCustomPrices(modelId) {
+    const id = String(modelId || '').trim();
+    if (!id || findAiModelPreset(id)) return null;
+    if (id.toLowerCase().includes('transcribe') || id.toLowerCase().includes('whisper')) return null;
+    const cIn = parseFloat(state.coachAiLocal.customInPrice);
+    const cOut = parseFloat(state.coachAiLocal.customOutPrice);
+    if (Number.isFinite(cIn) && cIn >= 0 && Number.isFinite(cOut) && cOut >= 0 && (cIn > 0 || cOut > 0)) {
+      return { inputPer1M: cIn, outputPer1M: cOut };
+    }
+    return null;
+  }
+
+  function recordGameAiUsage(modelId, usage) {
+    if (typeof ChessCoach === 'undefined' || typeof ChessCoach.recordAiUsageCall !== 'function') return;
+    const resolvedModel = String(modelId || state.coachAiModel || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+    state.gameAiUsage = ChessCoach.recordAiUsageCall(
+      state.gameAiUsage,
+      resolvedModel,
+      usage || {},
+      getActiveAiCustomPrices(resolvedModel)
+    );
+    renderCoachUsageBar(true);
+    saveGameState();
+    if (state.engine.history.length > 0 && !isPuzzleActive()) {
+      syncCurrentSelfGameRecord();
+    }
+    if (dom.gameoverModal && !dom.gameoverModal.classList.contains('hidden')) {
+      renderGameOverAiUsage();
+    }
+    if (dom.pgnModal && !dom.pgnModal.classList.contains('hidden') && state.pgn.tab === 'records') {
+      renderPgnRecordsList();
+    }
+  }
+
+  function renderCoachUsageBar(justUpdated) {
+    if (!dom.coachUsageWrap || !dom.coachUsageBar || typeof ChessCoach === 'undefined') return;
+    const u = state.gameAiUsage || ChessCoach.createEmptyAiUsage();
+    const hasUsage = u.calls > 0 || u.totalTokens > 0;
+    const showBar =
+      state.coachEnabled &&
+      ((isAiCoachAllowedInCurrentMode() && state.coachAiStatus === 'enabled') || hasUsage);
+    dom.coachUsageWrap.classList.toggle('hidden', !showBar);
+    if (!showBar) return;
+
+    const activeModel = u.primaryModel || state.coachAiModel || state.coachAiLocal.model || DEFAULT_AI_MODEL;
+    if (dom.coachUsageModel) {
+      dom.coachUsageModel.textContent = `🤖 ${activeModel}`;
+      dom.coachUsageModel.title = activeModel;
+    }
+    if (dom.coachUsageTokens) {
+      dom.coachUsageTokens.textContent = `🪙 ${t('aiUsageTokensShort', {
+        n: ChessCoach.formatTokenCount(u.totalTokens),
+      })}`;
+    }
+    if (dom.coachUsageCost) {
+      dom.coachUsageCost.textContent = `💵 ${ChessCoach.formatUsdCost(u.costUsd)}`;
+    }
+
+    dom.coachUsageBar.setAttribute('aria-expanded', state.coachUsageExpanded ? 'true' : 'false');
+    if (justUpdated) {
+      dom.coachUsageBar.classList.remove('is-updated');
+      void dom.coachUsageBar.offsetWidth;
+      dom.coachUsageBar.classList.add('is-updated');
+      if (state.coachUsagePulseTimer) clearTimeout(state.coachUsagePulseTimer);
+      state.coachUsagePulseTimer = setTimeout(() => {
+        state.coachUsagePulseTimer = null;
+        if (dom.coachUsageBar) dom.coachUsageBar.classList.remove('is-updated');
+      }, 950);
+    }
+
+    if (dom.coachUsageDetails) {
+      dom.coachUsageDetails.classList.toggle('hidden', !state.coachUsageExpanded);
+      if (state.coachUsageExpanded) {
+        const modelKeys = Object.keys(u.models || {});
+        if (modelKeys.length === 0) {
+          const previewRate = ChessCoach.resolveModelPricing(activeModel, getActiveAiCustomPrices(activeModel));
+          dom.coachUsageDetails.innerHTML = `
+            <div class="coach-usage-detail-head">
+              <span>${escapeHtml(t('aiUsageDetailTitle'))}</span>
+              <span class="coach-usage-detail-usd">$0.00 USD</span>
+            </div>
+            <div class="coach-usage-detail-row">
+              <div class="coach-usage-detail-top">
+                <span class="coach-usage-detail-model">${escapeHtml(activeModel)}</span>
+                <span class="coach-usage-detail-rate">${escapeHtml(ChessCoach.formatModelUnitPrice(previewRate))}</span>
+              </div>
+              <p class="coach-usage-detail-note">${escapeHtml(t('aiUsageZeroHint'))}</p>
+            </div>`;
+        } else {
+          const rowsHtml = modelKeys
+            .map((mk) => {
+              const m = u.models[mk];
+              const rateStr = ChessCoach.formatModelUnitPrice(m);
+              const splitStr = t('aiUsageTokenSplit', {
+                input: ChessCoach.formatTokenCount(m.inputTokens),
+                output: ChessCoach.formatTokenCount(m.outputTokens),
+                total: ChessCoach.formatTokenCount(m.totalTokens),
+              });
+              const cachedStr =
+                m.cachedTokens > 0
+                  ? ` · ${t('aiUsageCachedNote', { cached: ChessCoach.formatTokenCount(m.cachedTokens) })}`
+                  : '';
+              return `
+                <div class="coach-usage-detail-row">
+                  <div class="coach-usage-detail-top">
+                    <span class="coach-usage-detail-model">${escapeHtml(m.model || mk)}</span>
+                    <span class="coach-usage-detail-rate">${escapeHtml(rateStr)}</span>
+                  </div>
+                  <div class="coach-usage-detail-sub">
+                    <span>${escapeHtml(splitStr + cachedStr)} · ${escapeHtml(t('aiUsageCalls', { n: m.calls }))}</span>
+                    <span class="coach-usage-detail-usd">${escapeHtml(ChessCoach.formatUsdCost(m.costUsd))}</span>
+                  </div>
+                </div>`;
+            })
+            .join('');
+          const estNote = u.estimated
+            ? `<p class="coach-usage-detail-note">${escapeHtml(t('aiUsageEstimatedNote'))}</p>`
+            : '';
+          dom.coachUsageDetails.innerHTML = `
+            <div class="coach-usage-detail-head">
+              <span>${escapeHtml(t('aiUsageDetailTitle'))} (${escapeHtml(t('aiUsageCalls', { n: u.calls }))})</span>
+              <span class="coach-usage-detail-usd">${escapeHtml(ChessCoach.formatUsdCost(u.costUsd))} USD</span>
+            </div>
+            ${rowsHtml}
+            ${estNote}`;
+        }
+      }
+    }
+  }
+
+  function renderGameOverAiUsage() {
+    if (!dom.gameoverAiUsage || typeof ChessCoach === 'undefined') return;
+    const u = state.gameAiUsage;
+    if (!u || (u.calls <= 0 && u.totalTokens <= 0)) {
+      dom.gameoverAiUsage.classList.add('hidden');
+      dom.gameoverAiUsage.innerHTML = '';
+      return;
+    }
+    const modelKeys = Object.keys(u.models || {});
+    const rowsHtml = modelKeys
+      .map((mk) => {
+        const m = u.models[mk];
+        const rateStr = ChessCoach.formatModelUnitPrice(m);
+        const splitStr = t('aiUsageTokenSplit', {
+          input: ChessCoach.formatTokenCount(m.inputTokens),
+          output: ChessCoach.formatTokenCount(m.outputTokens),
+          total: ChessCoach.formatTokenCount(m.totalTokens),
+        });
+        return `
+          <div class="gameover-ai-usage-row">
+            <span><strong>${escapeHtml(m.model || mk)}</strong> (${escapeHtml(rateStr)})</span>
+            <span>🪙 ${escapeHtml(splitStr)} · ${escapeHtml(t('aiUsageCalls', { n: m.calls }))}</span>
+          </div>`;
+      })
+      .join('');
+    dom.gameoverAiUsage.innerHTML = `
+      <div class="gameover-ai-usage-head">
+        <span class="gameover-ai-usage-title">${escapeHtml(t('gameoverAiUsageHeading'))}</span>
+        <span class="gameover-ai-usage-total-usd">💵 ${escapeHtml(ChessCoach.formatUsdCost(u.costUsd))} USD</span>
+      </div>
+      <div class="gameover-ai-usage-rows">${rowsHtml}</div>`;
+    dom.gameoverAiUsage.classList.remove('hidden');
+  }
+
+  function buildRecordAiUsageHtml(aiUsage) {
+    if (!aiUsage || typeof ChessCoach === 'undefined') return '';
+    const calls = Math.max(0, Number(aiUsage.calls) || 0);
+    const totalTokens = Math.max(0, Number(aiUsage.totalTokens) || 0);
+    if (calls <= 0 && totalTokens <= 0) return '';
+
+    const modelKeys = Object.keys(aiUsage.models || {});
+    const modelTags = (modelKeys.length > 0 ? modelKeys : [aiUsage.primaryModel || DEFAULT_AI_MODEL])
+      .map((mk) => {
+        const m = (aiUsage.models && aiUsage.models[mk]) || ChessCoach.resolveModelPricing(mk);
+        const rateStr = ChessCoach.formatModelUnitPrice(m);
+        return `<span class="pgn-ai-tag">${escapeHtml(m.model || mk)} <small>(${escapeHtml(rateStr)})</small></span>`;
+      })
+      .join('');
+
+    const tokSplit = t('aiUsageTokenSplit', {
+      input: ChessCoach.formatTokenCount(aiUsage.inputTokens || 0),
+      output: ChessCoach.formatTokenCount(aiUsage.outputTokens || 0),
+      total: ChessCoach.formatTokenCount(totalTokens),
+    });
+    const usdStr = ChessCoach.formatUsdCost(aiUsage.costUsd || 0);
+    return `<div class="pgn-ai-usage-strip"><span>${escapeHtml(t('pgnRecordAiLabel'))}</span>${modelTags}<span class="pgn-ai-tag">🪙 ${escapeHtml(tokSplit)}</span><span class="pgn-ai-cost-tag">💵 ${escapeHtml(usdStr)} USD</span></div>`;
   }
 
   function canUseCoachEndpoint() {
@@ -2272,6 +2508,28 @@
       }
       dom.aiModelCustomInput.classList.toggle('hidden', !isCustom);
     }
+    if (dom.aiCustomPriceRow) {
+      dom.aiCustomPriceRow.classList.toggle('hidden', !isCustom);
+    }
+    updateAiPriceHintUI();
+  }
+
+  function updateAiPriceHintUI() {
+    if (!dom.aiPriceHint || typeof ChessCoach === 'undefined' || !ChessCoach.resolveModelPricing) return;
+    const isCustom = state.aiModelDraft === '__custom__';
+    const modelId = isCustom
+      ? (dom.aiModelCustomInput ? dom.aiModelCustomInput.value.trim() : '') || 'custom'
+      : state.aiModelDraft || DEFAULT_AI_MODEL;
+    let customOverride = null;
+    if (isCustom && dom.aiCustomInPrice && dom.aiCustomOutPrice) {
+      const cIn = parseFloat(dom.aiCustomInPrice.value);
+      const cOut = parseFloat(dom.aiCustomOutPrice.value);
+      if (Number.isFinite(cIn) && cIn >= 0 && Number.isFinite(cOut) && cOut >= 0 && (cIn > 0 || cOut > 0)) {
+        customOverride = { inputPer1M: cIn, outputPer1M: cOut };
+      }
+    }
+    const rate = ChessCoach.resolveModelPricing(modelId, customOverride);
+    dom.aiPriceHint.textContent = t('aiPriceHint', { rate: ChessCoach.formatModelUnitPrice(rate) });
   }
 
   async function directOpenAIFallback(mode, context, question, cfg, signal, chatHistory) {
@@ -2327,7 +2585,32 @@
     const data = await resp.json().catch(() => ({}));
     const reply = String(data?.choices?.[0]?.message?.content || '').trim().slice(0, 320);
     if (!reply) return { ok: false, code: 'UPSTREAM_ERROR' };
-    return { ok: true, reply, model };
+    const rawU = data?.usage && typeof data.usage === 'object' ? data.usage : null;
+    const hasApiUsage = Boolean(
+      rawU &&
+        (Number.isFinite(Number(rawU.prompt_tokens)) ||
+          Number.isFinite(Number(rawU.input_tokens)) ||
+          Number.isFinite(Number(rawU.total_tokens)))
+    );
+    const promptChars = messages.reduce((sum, m) => sum + String(m.content || '').length, 0);
+    const inputTokens = hasApiUsage
+      ? Math.max(0, Math.round(Number(rawU.prompt_tokens ?? rawU.input_tokens) || 0))
+      : Math.max(1, Math.ceil(promptChars / 3.2));
+    const outputTokens = hasApiUsage
+      ? Math.max(0, Math.round(Number(rawU.completion_tokens ?? rawU.output_tokens) || 0))
+      : Math.max(1, Math.ceil(reply.length / 2.6));
+    const cachedTokens = hasApiUsage
+      ? Math.max(0, Math.min(inputTokens, Math.round(Number(rawU.prompt_tokens_details?.cached_tokens ?? rawU.input_tokens_details?.cached_tokens) || 0)))
+      : 0;
+    const totalTokens = hasApiUsage && Number.isFinite(Number(rawU.total_tokens))
+      ? Math.max(inputTokens + outputTokens, Math.round(Number(rawU.total_tokens)))
+      : inputTokens + outputTokens;
+    return {
+      ok: true,
+      reply,
+      model,
+      usage: { inputTokens, outputTokens, cachedTokens, totalTokens, estimated: !hasApiUsage },
+    };
   }
 
   async function requestOpenAICoach(mode, context, question, timeoutMs, overrideCfg, chatHistory) {
@@ -2369,6 +2652,9 @@
           chatHistory
         );
         clearTimeout(timer);
+        if (direct.ok && mode !== 'test' && !overrideCfg) {
+          recordGameAiUsage(direct.model || state.coachAiModel || DEFAULT_AI_MODEL, direct.usage);
+        }
         return direct;
       }
 
@@ -2390,8 +2676,11 @@
           if (data.model) state.coachAiServerModel = data.model;
         }
         refreshCoachAiAvailability();
+        if (mode !== 'test') {
+          recordGameAiUsage(data.model || state.coachAiModel || DEFAULT_AI_MODEL, data.usage);
+        }
       }
-      return { ok: true, reply: data.reply, model: data.model || '' };
+      return { ok: true, reply: data.reply, model: data.model || '', usage: data.usage || null };
     } catch (_) {
       clearTimeout(timer);
       return { ok: false, code: 'NETWORK_ERROR' };
@@ -2419,6 +2708,8 @@
       dom.aiKeyInput.value = state.coachAiLocal.apiKey || '';
       dom.aiKeyInput.type = 'password';
     }
+    if (dom.aiCustomInPrice) dom.aiCustomInPrice.value = state.coachAiLocal.customInPrice || '';
+    if (dom.aiCustomOutPrice) dom.aiCustomOutPrice.value = state.coachAiLocal.customOutPrice || '';
     const savedModel = (state.coachAiLocal.model || '').trim();
     if (!savedModel) {
       syncAiModelPickerUI(DEFAULT_AI_MODEL, '');
@@ -2465,6 +2756,10 @@
       apiKey: dom.aiKeyInput ? dom.aiKeyInput.value.trim() : '',
       model: selectedModel,
       baseUrl: dom.aiBaseUrlInput ? dom.aiBaseUrlInput.value.trim() : '',
+      customInPrice:
+        state.aiModelDraft === '__custom__' && dom.aiCustomInPrice ? dom.aiCustomInPrice.value.trim() : '',
+      customOutPrice:
+        state.aiModelDraft === '__custom__' && dom.aiCustomOutPrice ? dom.aiCustomOutPrice.value.trim() : '',
     };
   }
 
@@ -2513,8 +2808,10 @@
   }
 
   function handleClearAiSettings() {
-    saveLocalAiConfig({ apiKey: '', model: '', baseUrl: '' }, false);
+    saveLocalAiConfig({ apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' }, false);
     if (dom.aiKeyInput) dom.aiKeyInput.value = '';
+    if (dom.aiCustomInPrice) dom.aiCustomInPrice.value = '';
+    if (dom.aiCustomOutPrice) dom.aiCustomOutPrice.value = '';
     syncAiModelPickerUI(DEFAULT_AI_MODEL, '');
     if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = '';
     if (dom.aiSessionOnly) dom.aiSessionOnly.checked = false;
@@ -3040,7 +3337,21 @@
       });
       if (resp.ok) {
         const data = await resp.json().catch(() => ({}));
-        return { ok: true, text: String(data?.text || '').trim().slice(0, 240) };
+        const u = data?.usage && typeof data.usage === 'object' ? data.usage : null;
+        return {
+          ok: true,
+          text: String(data?.text || '').trim().slice(0, 240),
+          model: models[i],
+          usage: u
+            ? {
+                inputTokens: Math.max(0, Math.round(Number(u.input_tokens ?? u.prompt_tokens) || 0)),
+                outputTokens: Math.max(0, Math.round(Number(u.output_tokens ?? u.completion_tokens) || 0)),
+                totalTokens: Math.max(0, Math.round(Number(u.total_tokens) || 0)),
+                durationSec: Number.isFinite(Number(u.seconds)) ? Math.max(0, Number(u.seconds)) : 0,
+                estimated: false,
+              }
+            : null,
+        };
       }
       if (resp.status === 401 || resp.status === 403) {
         return { ok: false, code: 'AUTH_ERROR' };
@@ -3093,7 +3404,12 @@
       if (!resp.ok || !data || data.ok === false) {
         return { ok: false, code: (data && data.code) || (resp.status === 401 ? 'AUTH_ERROR' : 'UPSTREAM_ERROR') };
       }
-      return { ok: true, text: String(data.text || '').trim().slice(0, 240) };
+      return {
+        ok: true,
+        text: String(data.text || '').trim().slice(0, 240),
+        model: data.model || 'gpt-4o-mini-transcribe',
+        usage: data.usage || null,
+      };
     } catch (_) {
       clearTimeout(timer);
       return { ok: false, code: 'NETWORK_ERROR' };
@@ -3285,9 +3601,27 @@
       vi.transcribing = true;
       renderCoachCard(false, false);
 
+      const durationSec = Math.max(1, Number(((Date.now() - (vi.startedAt || Date.now())) / 1000).toFixed(1)));
       const res = await transcribeCoachAudio(blob);
       vi.transcribing = false;
       renderCoachCard(false, false);
+
+      if (res.ok) {
+        const sttModel = res.model || 'gpt-4o-mini-transcribe';
+        const sttUsage =
+          res.usage && (res.usage.totalTokens > 0 || res.usage.durationSec > 0)
+            ? res.usage
+            : sttModel.includes('whisper')
+              ? { inputTokens: 0, outputTokens: 0, totalTokens: 0, durationSec, estimated: true }
+              : {
+                  inputTokens: Math.max(12, Math.round(durationSec * 16)),
+                  outputTokens: Math.max(4, Math.ceil(String(res.text || '').length / 2.2)),
+                  totalTokens: Math.max(16, Math.round(durationSec * 16) + Math.ceil(String(res.text || '').length / 2.2)),
+                  durationSec,
+                  estimated: true,
+                };
+        recordGameAiUsage(sttModel, sttUsage);
+      }
 
       if (res.ok && res.text) {
         fillVoiceTranscriptIntoInput(res.text);
@@ -4372,6 +4706,7 @@
     const elo = computeLiveGameElo();
     const autoSaved = autoArchiveFinishedGame(elo);
     renderGameOverEloPanel(elo, status, null);
+    renderGameOverAiUsage();
 
     if (dom.gameoverArchiveNote) {
       dom.gameoverArchiveNote.classList.toggle('hidden', !autoSaved);
@@ -4439,6 +4774,11 @@
     state.liveEloCache = { sig: '', data: null };
     state.eloSfToken++;
     state.autoSavedGameSig = '';
+    state.gameAiUsage =
+      typeof ChessCoach !== 'undefined' && ChessCoach.createEmptyAiUsage
+        ? ChessCoach.createEmptyAiUsage()
+        : { calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: 0, primaryModel: '', models: {}, estimated: false };
+    state.coachUsageExpanded = false;
     state.pgn.activeId = null;
     state.pgn.activeTitle = '';
     state.selected = null;
@@ -6579,6 +6919,15 @@
         if (state.aiModelDraft === '__custom__' && dom.aiModelTriggerId) {
           dom.aiModelTriggerId.textContent = dom.aiModelCustomInput.value.trim() || 'custom';
         }
+        updateAiPriceHintUI();
+      });
+    }
+    if (dom.aiCustomInPrice) dom.aiCustomInPrice.addEventListener('input', updateAiPriceHintUI);
+    if (dom.aiCustomOutPrice) dom.aiCustomOutPrice.addEventListener('input', updateAiPriceHintUI);
+    if (dom.coachUsageBar) {
+      dom.coachUsageBar.addEventListener('click', () => {
+        state.coachUsageExpanded = !state.coachUsageExpanded;
+        renderCoachUsageBar(false);
       });
     }
     document.addEventListener('click', (e) => {
@@ -7194,6 +7543,9 @@
       if (!keepExistingSf) {
         existing.eloEstimate = snap.eloEstimate;
       }
+      if (snap.aiUsage) {
+        existing.aiUsage = snap.aiUsage;
+      }
       existing.updatedAt = Date.now();
     } else {
       state.pgn.records.unshift(snap);
@@ -7323,6 +7675,11 @@
     state.liveEloCache = { sig: '', data: null };
     state.eloSfToken++;
     state.autoSavedGameSig = '';
+    state.gameAiUsage =
+      gameObj.aiUsage && typeof ChessCoach !== 'undefined' && ChessCoach.cloneAiUsage
+        ? ChessCoach.cloneAiUsage(gameObj.aiUsage)
+        : ChessCoach.createEmptyAiUsage();
+    state.coachUsageExpanded = false;
     state.selected = null;
     state.legalTargets = [];
     state.teachSafetyMap = null;
@@ -7384,6 +7741,10 @@
     const source = isSelfOrigin(state.gameOrigin) ? 'self' : state.gameOrigin;
     const isBotGame = source === 'self' && (state.mode === 'ai' || state.mode === 'teach');
     const eloEstimate = precomputedElo || computeLiveGameElo();
+    const aiUsage =
+      state.gameAiUsage && (state.gameAiUsage.calls > 0 || state.gameAiUsage.totalTokens > 0) && typeof ChessCoach !== 'undefined' && ChessCoach.cloneAiUsage
+        ? ChessCoach.cloneAiUsage(state.gameAiUsage)
+        : null;
     return {
       id: makeRecordId(),
       title,
@@ -7402,6 +7763,7 @@
       initialFen: startFen,
       moves,
       eloEstimate,
+      aiUsage,
       updatedAt: now,
     };
   }
@@ -7422,6 +7784,7 @@
       if (!existing.startedAt) existing.startedAt = snap.startedAt;
       existing.endedAt = snap.completed ? existing.endedAt || snap.endedAt || Date.now() : null;
       existing.eloEstimate = snap.eloEstimate;
+      if (snap.aiUsage) existing.aiUsage = snap.aiUsage;
       existing.updatedAt = Date.now();
       saveSavedPgnRecords();
       renderHistory();
@@ -7560,6 +7923,8 @@
             }>${escapeHtml(refineBtnLabel)}</button>`
           : '';
 
+        const aiUsageHtml = buildRecordAiUsageHtml(rec.aiUsage);
+
         return `
           <div class="pgn-record-card${selfRec ? '' : ' is-external'}" data-record-id="${escapeHtml(rec.id)}">
             <div class="pgn-record-top">
@@ -7575,6 +7940,7 @@
               ${timeHtml}
             </div>
             ${eloHtml}
+            ${aiUsageHtml}
             ${noteHtml}
             <div class="pgn-record-actions">
               <button type="button" class="action-btn action-primary pgn-mini-btn" data-rec-act="load">${escapeHtml(loadBtnLabel)}</button>

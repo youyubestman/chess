@@ -112,7 +112,25 @@ async function callOpenAITranscription(cfg, audioBytes, mime, ext, lang, model) 
     .trim()
     .slice(0, 240);
 
-  return { text, model };
+  let usage = null;
+  if (data?.usage && typeof data.usage === 'object') {
+    const inTok = Math.max(0, Math.round(Number(data.usage.input_tokens ?? data.usage.prompt_tokens) || 0));
+    const outTok = Math.max(0, Math.round(Number(data.usage.output_tokens ?? data.usage.completion_tokens) || 0));
+    const totTok = Math.max(inTok + outTok, Math.round(Number(data.usage.total_tokens) || 0));
+    const seconds = Number.isFinite(Number(data.usage.seconds)) ? Math.max(0, Number(data.usage.seconds)) : 0;
+    if (totTok > 0 || seconds > 0) {
+      usage = {
+        inputTokens: inTok,
+        outputTokens: outTok,
+        cachedTokens: 0,
+        totalTokens: totTok,
+        durationSec: seconds,
+        estimated: false,
+      };
+    }
+  }
+
+  return { text, model, usage };
 }
 
 export async function GET() {
@@ -210,6 +228,7 @@ export async function POST(request) {
         ok: true,
         text: result.text,
         model: result.model,
+        usage: result.usage || null,
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );

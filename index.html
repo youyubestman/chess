@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="css/style.css?v=20270102q">
+  <link rel="stylesheet" href="css/style.css?v=20270102r">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -568,6 +568,19 @@
                 </button>
               </div>
             </form>
+            <div id="coach-usage-wrap" class="coach-usage-wrap hidden">
+              <button type="button" id="coach-usage-bar" class="coach-usage-bar" aria-expanded="false" aria-controls="coach-usage-details" data-i18n-aria="aiUsageAria" aria-label="本局 AI 助教 Token 与预估费用">
+                <span class="coach-usage-main">
+                  <span id="coach-usage-model" class="coach-usage-model">🤖 gpt-6-luna</span>
+                  <span class="coach-usage-sep" aria-hidden="true">·</span>
+                  <span id="coach-usage-tokens" class="coach-usage-tokens">🪙 0 tok</span>
+                  <span class="coach-usage-sep" aria-hidden="true">·</span>
+                  <span id="coach-usage-cost" class="coach-usage-cost">💵 $0.00</span>
+                </span>
+                <svg class="coach-usage-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div id="coach-usage-details" class="coach-usage-details hidden"></div>
+            </div>
           </div>
         </div>
       </aside>
@@ -595,6 +608,7 @@
       <p id="gameover-reason" class="modal-sub">白方绝杀获胜！</p>
       <div id="gameover-stats" class="gameover-stats"></div>
       <div id="gameover-elo-panel" class="gameover-elo-panel hidden"></div>
+      <div id="gameover-ai-usage" class="gameover-ai-usage hidden"></div>
       <p id="gameover-archive-note" class="gameover-archive-note hidden"></p>
       <div class="modal-footer-btns">
         <button type="button" id="btn-gameover-review" class="action-btn" data-i18n="btnReviewBoard">查看棋盘</button>
@@ -855,6 +869,7 @@
                   <span class="ai-model-opt-top">
                     <strong>GPT-6.3 Astra</strong>
                     <span class="ai-model-badge badge-flagship" data-i18n="aiModelTagFlagship">最强旗舰</span>
+                    <span class="ai-model-price-pill">$8 / $40</span>
                   </span>
                   <span class="ai-model-opt-desc" data-i18n="aiModelDescAstra">最新旗舰推理模型，战术洞察与讲解深度最强</span>
                 </span>
@@ -866,6 +881,7 @@
                   <span class="ai-model-opt-top">
                     <strong>GPT-6.2 Sol</strong>
                     <span class="ai-model-badge badge-balanced" data-i18n="aiModelTagBalanced">均衡主力</span>
+                    <span class="ai-model-price-pill">$2 / $10</span>
                   </span>
                   <span class="ai-model-opt-desc" data-i18n="aiModelDescSol">棋力理解与响应速度兼得，日常复盘主力</span>
                 </span>
@@ -877,6 +893,7 @@
                   <span class="ai-model-opt-top">
                     <strong>GPT-6.1 Terra</strong>
                     <span class="ai-model-badge badge-fast" data-i18n="aiModelTagFast">流畅自然</span>
+                    <span class="ai-model-price-pill">$1 / $5</span>
                   </span>
                   <span class="ai-model-opt-desc" data-i18n="aiModelDescTerra">讲解流畅自然、延迟低，适合亲子实时问答</span>
                 </span>
@@ -888,6 +905,7 @@
                   <span class="ai-model-opt-top">
                     <strong>GPT-6 Luna</strong>
                     <span class="ai-model-badge badge-ultra" data-i18n="aiModelTagUltra">极速省钱</span>
+                    <span class="ai-model-price-pill">$0.10 / $0.50</span>
                   </span>
                   <span class="ai-model-opt-desc" data-i18n="aiModelDescLuna">默认推荐：超快秒回、费用极低，适合每步点评</span>
                 </span>
@@ -899,6 +917,7 @@
                   <span class="ai-model-opt-top">
                     <strong>GPT-5.4</strong>
                     <span class="ai-model-badge badge-compat" data-i18n="aiModelTagCompat">经典兼容</span>
+                    <span class="ai-model-price-pill">$2.50 / $15</span>
                   </span>
                   <span class="ai-model-opt-desc" data-i18n="aiModelDescGpt54">上一代成熟模型，适合尚未开通 GPT-6 的中转站</span>
                 </span>
@@ -918,6 +937,17 @@
             </div>
           </div>
           <input type="text" id="ai-model-custom-input" class="text-input ai-input ai-model-custom-input hidden" data-i18n-placeholder="aiModelCustomPlaceholder" placeholder="输入自定义模型 ID，例如 deepseek-chat" autocomplete="off" spellcheck="false">
+          <div id="ai-price-hint" class="ai-price-hint"></div>
+          <div id="ai-custom-price-row" class="ai-custom-price-row hidden">
+            <div class="ai-custom-price-col">
+              <label class="ai-custom-price-label" for="ai-custom-in-price" data-i18n="aiCustomInPriceLabel">输入单价 ($/1M)</label>
+              <input type="number" id="ai-custom-in-price" class="text-input ai-input" min="0" max="500" step="0.01" placeholder="0.50">
+            </div>
+            <div class="ai-custom-price-col">
+              <label class="ai-custom-price-label" for="ai-custom-out-price" data-i18n="aiCustomOutPriceLabel">输出单价 ($/1M)</label>
+              <input type="number" id="ai-custom-out-price" class="text-input ai-input" min="0" max="500" step="0.01" placeholder="2.00">
+            </div>
+          </div>
         </div>
 
         <div class="ai-field">
@@ -1152,17 +1182,17 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270102q"></script>
+  <script src="js/i18n.js?v=20270102r"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270102k"></script>
   <script src="js/ai.js?v=20270102q"></script>
   <script src="js/stockfish_adapter.js?v=20270102q"></script>
-  <script src="js/coach.js?v=20270102q"></script>
+  <script src="js/coach.js?v=20270102r"></script>
   <script src="js/puzzles.js?v=20270102i"></script>
   <script src="js/pgn_library.js?v=20270102k"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270102q"></script>
+  <script src="js/app.js?v=20270102r"></script>
 </body>
 </html>

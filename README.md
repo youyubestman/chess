@@ -87,6 +87,7 @@
 - **MY-Perspective Move Evaluator (`js/coach.js`)**:
   - Rates each move into 5 tiers (`Brilliant 👑/🤩`, `Excellent 🌟`, `Good 👍`, `Inaccuracy 🤔`, `Blunder 😱`) with an oversized icon-only circular badge at the piece's top-right corner.
   - In `vs AI`, `Coaching`, and `Online` modes, commentary stays strictly from **your own perspective** — celebrating your wins, warning on opponent checks/captures, cheering when the opponent blunders, and offering warm encouragement on defeat.
+  - **Live AI Token & USD Cost Tracker**: Automatically records model(s), unit price (with cached-input discount & optional custom-model USD/1M pricing), input/output/total tokens, and estimated USD spend for every AI-coached game — shown live right on the Coach panel (expandable for full breakdown), summarized at Game Over, and persisted onto each saved record in **My Games**.
 
 ### 3. 3D Animated Virtual Princess Coach & Neural TTS (`js/coach3d.js`, `js/coach_lines.js`, `api/tts.mjs`)
 - **Pure-CSS Layered 3D Avatar (`js/coach3d.js`)**:

@@ -2327,7 +2327,8 @@ body.hide-zh-labels .piece-zh-tag {
 }
 
 .coach-card.coach-off .coach-replay-btn,
-.coach-card.coach-off .coach-ask-form {
+.coach-card.coach-off .coach-ask-form,
+.coach-card.coach-off .coach-usage-wrap {
   display: none;
 }
 
@@ -2397,6 +2398,160 @@ body.hide-zh-labels .piece-zh-tag {
 .coach-mic-btn.is-busy {
   background: #eef7f1;
   border-color: var(--accent);
+}
+
+/* 实时 AI 助教 Token 与费用统计条 */
+.coach-usage-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.coach-usage-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(47, 125, 77, 0.22);
+  background: linear-gradient(135deg, rgba(244, 251, 246, 0.96), rgba(255, 250, 240, 0.94));
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: clamp(13px, 0.84vw, 17px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.coach-usage-bar:hover {
+  border-color: rgba(47, 125, 77, 0.48);
+  box-shadow: 0 2px 8px rgba(47, 125, 77, 0.1);
+}
+
+.coach-usage-bar.is-updated {
+  border-color: #2f7d4d;
+  box-shadow: 0 0 0 3px rgba(47, 125, 77, 0.18);
+}
+
+.coach-usage-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.coach-usage-model {
+  color: var(--text-sub);
+  font-weight: 700;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coach-usage-sep {
+  color: rgba(100, 90, 80, 0.42);
+}
+
+.coach-usage-tokens {
+  color: var(--text-main);
+}
+
+.coach-usage-cost {
+  color: #146c3a;
+  background: #e1f5e9;
+  border: 1px solid rgba(20, 108, 58, 0.2);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.coach-usage-chevron {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--text-sub);
+  transition: transform 0.18s ease;
+}
+
+.coach-usage-bar[aria-expanded="true"] .coach-usage-chevron {
+  transform: rotate(180deg);
+}
+
+.coach-usage-details {
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.94);
+  font-size: clamp(12.5px, 0.8vw, 15.5px);
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.coach-usage-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.coach-usage-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--surface-muted);
+}
+
+.coach-usage-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.coach-usage-detail-model {
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.coach-usage-detail-rate {
+  font-size: 0.88em;
+  color: var(--text-sub);
+  font-weight: 700;
+}
+
+.coach-usage-detail-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.9em;
+  color: var(--text-sub);
+  font-weight: 600;
+}
+
+.coach-usage-detail-usd {
+  font-weight: 800;
+  color: #146c3a;
+}
+
+.coach-usage-detail-note {
+  margin: 0;
+  font-size: 0.88em;
+  color: var(--text-sub);
+  line-height: 1.45;
 }
 
 @keyframes coach-mic-pulse {
@@ -3892,6 +4047,61 @@ body.hide-zh-labels .piece-zh-tag {
   padding: 4px 0 2px;
 }
 
+.gameover-ai-usage {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #f8fafd, #f3faf5);
+  border: 1.5px solid rgba(47, 125, 77, 0.2);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.gameover-ai-usage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.gameover-ai-usage-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.gameover-ai-usage-total-usd {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #146c3a;
+  background: #dff6e8;
+  border: 1px solid rgba(20, 108, 58, 0.24);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.gameover-ai-usage-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gameover-ai-usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.gameover-ai-usage-row strong {
+  color: var(--text-main);
+}
+
 .gameover-elo-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4847,6 +5057,89 @@ body.hide-zh-labels .piece-zh-tag {
 .pgn-refine-btn:disabled {
   opacity: 0.72;
   cursor: wait;
+}
+
+.pgn-ai-usage-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f3faf6, #f7f8fc);
+  border: 1px solid rgba(47, 125, 77, 0.16);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+}
+
+.pgn-ai-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--border-soft);
+  color: var(--text-main);
+  font-weight: 700;
+}
+
+.pgn-ai-tag small {
+  color: var(--text-sub);
+  font-weight: 600;
+}
+
+.pgn-ai-cost-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dff6e8;
+  border: 1px solid rgba(20, 108, 58, 0.25);
+  color: #146c3a;
+  font-weight: 900;
+}
+
+.ai-model-price-pill {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-sub);
+  background: rgba(120, 110, 95, 0.1);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.ai-price-hint {
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-custom-price-row {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ai-custom-price-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-custom-price-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-sub);
 }
 
 .pgn-classic-elo {

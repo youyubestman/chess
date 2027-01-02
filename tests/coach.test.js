@@ -186,4 +186,63 @@ const ChessStockfish = require('../js/stockfish_adapter.js');
   assert.ok(begElo.white.blunders >= 5 && begElo.black.blunders >= 5);
 }
 
-console.log('PASS tests/coach.test.js (Stockfish eval, MY-perspective, pins, arrows, PGN, v2 calibrated Elo)');
+// 8. AI Coach model pricing, token accumulator & USD cost formatter
+{
+  const lunaRate = ChessCoach.resolveModelPricing('gpt-6-luna');
+  assert.equal(lunaRate.inputPer1M, 0.1);
+  assert.equal(lunaRate.outputPer1M, 0.5);
+  assert.equal(lunaRate.isFallbackRate, false);
+
+  const astraRate = ChessCoach.resolveModelPricing('gpt-6.3-astra-2026-12');
+  assert.equal(astraRate.inputPer1M, 8.0);
+  assert.equal(astraRate.cachedInputPer1M, 0.4);
+  assert.equal(astraRate.outputPer1M, 40.0);
+
+  // Cached input discount accuracy: 1,000,000 total input (500k uncached @ $8 + 500k cached @ $0.40) + 100k output @ $40
+  // = $4.00 + $0.20 + $4.00 = $8.20
+  const calc = ChessCoach.calculateCallCostUsd('gpt-6.3-astra', {
+    inputTokens: 1000000,
+    cachedTokens: 500000,
+    outputTokens: 100000,
+    totalTokens: 1100000,
+  });
+  assert.ok(Math.abs(calc.costUsd - 8.2) < 1e-6, `Expected $8.20, got ${calc.costUsd}`);
+
+  // Custom model price override
+  const customRate = ChessCoach.resolveModelPricing('my-relay-model', { inputPer1M: 1.5, outputPer1M: 6.0 });
+  assert.equal(customRate.inputPer1M, 1.5);
+  assert.equal(customRate.outputPer1M, 6.0);
+  assert.equal(customRate.isCustomRate, true);
+
+  // Multi-model per-game accumulation (gpt-6-luna + gpt-6.2-sol + whisper-1)
+  let acc = ChessCoach.createEmptyAiUsage();
+  acc = ChessCoach.recordAiUsageCall(acc, 'gpt-6-luna', { inputTokens: 1000, outputTokens: 200, cachedTokens: 0, totalTokens: 1200 });
+  // 1000 * 0.1/1e6 + 200 * 0.5/1e6 = 0.0001 + 0.0001 = $0.0002
+  assert.equal(acc.calls, 1);
+  assert.equal(acc.totalTokens, 1200);
+  assert.ok(Math.abs(acc.costUsd - 0.0002) < 1e-8);
+  assert.equal(acc.primaryModel, 'gpt-6-luna');
+
+  acc = ChessCoach.recordAiUsageCall(acc, 'gpt-6.2-sol', { inputTokens: 2000, outputTokens: 500, cachedTokens: 0, totalTokens: 2500 });
+  // + 2000 * 2/1e6 + 500 * 10/1e6 = + 0.004 + 0.005 = + $0.009 -> total $0.0092
+  assert.equal(acc.calls, 2);
+  assert.equal(acc.totalTokens, 3700);
+  assert.ok(Math.abs(acc.costUsd - 0.0092) < 1e-8);
+  assert.equal(acc.primaryModel, 'gpt-6.2-sol');
+  assert.equal(Object.keys(acc.models).length, 2);
+
+  // Whisper duration pricing (30s @ $0.006/min = $0.003)
+  acc = ChessCoach.recordAiUsageCall(acc, 'whisper-1', { durationSec: 30 });
+  assert.equal(acc.calls, 3);
+  assert.ok(Math.abs(acc.costUsd - 0.0122) < 1e-7);
+
+  // USD & unit price formatting
+  assert.equal(ChessCoach.formatUsdCost(0), '$0.00');
+  assert.equal(ChessCoach.formatUsdCost(0.000042), '$0.00004');
+  assert.equal(ChessCoach.formatUsdCost(0.0092), '$0.0092');
+  assert.equal(ChessCoach.formatUsdCost(1.486), '$1.49');
+  assert.equal(ChessCoach.formatModelUnitPrice('gpt-6-luna'), '$0.10 / $0.50 / 1M');
+  assert.equal(ChessCoach.formatModelUnitPrice('whisper-1'), '$0.006/min');
+}
+
+console.log('PASS tests/coach.test.js (Stockfish eval, MY-perspective, pins, arrows, PGN, v2 calibrated Elo, AI USD cost)');
