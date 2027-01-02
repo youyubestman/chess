@@ -30,20 +30,21 @@ chess/
 │   └── tts.mjs             # Vercel Node.js Function: Microsoft Neural TTS + 7d CDN cache + metrics
 ├── icons/icon.svg          # Custom SVG favicon & PWA app icon
 ├── manifest.webmanifest    # PWA web app manifest (Add to Home Screen)
-├── tests/                  # Zero-dependency regression suite (`npm test`: Perft, i18n, coach, API security)
-├── css/style.css           # Adaptive senior/kid-friendly UI, 3 themes, 3D Princess CSS rig
+├── tests/                  # Zero-dependency regression suite (`npm test`: Perft, i18n, coach, 12 puzzles, API security)
+├── css/style.css           # Adaptive senior/kid-friendly UI, Eval Bar, 3 themes, 3D Princess CSS rig
 ├── js/
 │   ├── coach_lines.js      # 1,014 curated funny coach lines (27 flavors × 6 languages)
-│   ├── i18n.js             # 6-language UI dictionary (471 keys), browser auto-detect & formatters
+│   ├── i18n.js             # 6-language UI dictionary (509 keys), browser auto-detect & formatters
 │   ├── pieces.js           # Crisp SVG piece generator + localized piece labels
 │   ├── sound.js            # Zero-asset Web Audio procedural wood & coach SFX
 │   ├── engine.js           # Pure FIDE chess engine (zero DOM dependencies)
 │   ├── ai.js               # Fast local Minimax + Alpha-Beta AI fallback & hint analyzer
 │   ├── stockfish_adapter.js# Lazy Web Worker bridge for Stockfish 19 Lite single-threaded WASM
 │   ├── coach.js            # Move evaluator, MY-perspective reactions & Teaching safety radar
+│   ├── puzzles.js          # 12 verified progressive Teaching Puzzles (4 chapters × 3 stages × 6 langs)
 │   ├── coach3d.js          # 3D Princess avatar (Ice/Snow), gaze tracking, lip-sync & speech queue
 │   ├── lan.js              # 6-digit MQTT signaling, WebRTC P2P, ECDH/AES-256-GCM relay, reconnect
-│   └── app.js              # Main app controller, UI rendering, drag/click, clocks & LAN protocol
+│   └── app.js              # Main app controller, Eval Bar, puzzles, UI rendering, drag/click, clocks & LAN protocol
 ├── vendor/stockfish/       # Stockfish 19 Lite single-threaded WASM (1.8 MB, no COOP/COEP needed)
 ├── vercel.json             # Immutable Cache-Control + application/wasm headers for /vendor/stockfish/*
 ├── docs/screenshots/       # Real live screenshots referenced by trilingual READMEs
@@ -62,9 +63,10 @@ Client scripts communicate via browser globals (`window.Chess*`) and **must** re
 6. `js/ai.js` (`ChessAI` — uses `ChessEngine`)
 7. `js/stockfish_adapter.js` (`ChessStockfish` — lazy Web Worker for Stockfish 19 Lite WASM)
 8. `js/coach.js` (`ChessCoach` — uses `ChessEngine`, `ChessAI`, `ChessI18n`)
-9. `js/coach3d.js` (`ChessCoach3D`)
-10. `js/lan.js` (`ChessLAN` — reads `ChessI18n`)
-11. `js/app.js` (IIFE controller consuming all modules above)
+9. `js/puzzles.js` (`ChessPuzzles` — 12 verified 6-language teaching puzzles)
+10. `js/coach3d.js` (`ChessCoach3D`)
+11. `js/lan.js` (`ChessLAN` — reads `ChessI18n`)
+12. `js/app.js` (IIFE controller consuming all modules above)
 
 ---
 
@@ -87,7 +89,7 @@ vercel deploy --prod
 
 ### Optional Environment Variables (`api/coach.mjs`, `api/stt.mjs`, `api/tts.mjs`)
 - `OPENAI_API_KEY`: Optional (server env or browser BYOK via `localStorage` `family_chess_ai_key_v1`). Enables the engine-grounded OpenAI Smart Coach (`/api/coach`: move critique, Hint tactical explanation, interactive Q&A) and kid-friendly Voice Question Input (`/api/stt`: `gpt-4o-mini-transcribe` with automatic `whisper-1` fallback) **exclusively in `ai` and `teach` modes** (hidden & disabled in `pvp`/`lan` for fair play). Falls back cleanly to built-in local coach when unset.
-- `OPENAI_MODEL` / `OPENAI_STT_MODEL` / `OPENAI_BASE_URL`: Optional. Defaults to `gpt-4o-mini`, `gpt-4o-mini-transcribe`, and `https://api.openai.com/v1` (supports OpenAI-compatible endpoints).
+- `OPENAI_MODEL` / `OPENAI_STT_MODEL` / `OPENAI_BASE_URL`: Optional. Defaults to `gpt-6-luna` (supports `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.4`, or custom OpenAI-compatible IDs; automatically uses `max_completion_tokens` + `reasoning_effort: "low"` for GPT-6/GPT-5/o-series models), `gpt-4o-mini-transcribe`, and `https://api.openai.com/v1`.
 - `AZURE_SPEECH_KEY` & `AZURE_SPEECH_REGION`: Optional. When both are set, `/api/tts` uses the official Azure Speech REST API and automatically falls back to free `msedge-tts` on error.
 
 ---

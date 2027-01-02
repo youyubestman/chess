@@ -4,7 +4,12 @@ import { checkBurstLimit, enforceSameOrigin, isSafeHttpsBaseUrl } from './_secur
 export const maxDuration = 25;
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
-const DEFAULT_MODEL = 'gpt-4o-mini';
+const DEFAULT_MODEL = 'gpt-6-luna';
+
+function isReasoningFamilyModel(model) {
+  const m = String(model || '').trim().toLowerCase();
+  return /^(gpt-6|gpt-5|o1|o3|o4)/.test(m);
+}
 
 const LANG_NAME = {
   zh: 'Simplified Chinese (简体中文)',
@@ -287,7 +292,21 @@ export async function POST(request) {
   const { system, user } = buildPrompts(mode, lang, ctx, question);
   const priorTurns = mode === 'ask' ? sanitizeChatHistory(body?.chatHistory) : [];
   const messages = [{ role: 'system', content: system }, ...priorTurns, { role: 'user', content: user }];
-  const maxTokens = mode === 'test' ? 45 : mode === 'ask' ? 115 : 75;
+
+  const isReasoning = isReasoningFamilyModel(cfg.model);
+  const requestBody = isReasoning
+    ? {
+        model: cfg.model,
+        messages,
+        reasoning_effort: 'low',
+        max_completion_tokens: mode === 'test' ? 180 : mode === 'ask' ? 750 : 500,
+      }
+    : {
+        model: cfg.model,
+        messages,
+        temperature: mode === 'ask' ? 0.45 : 0.65,
+        max_tokens: mode === 'test' ? 45 : mode === 'ask' ? 115 : 75,
+      };
 
   try {
     const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
@@ -296,13 +315,8 @@ export async function POST(request) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cfg.apiKey}`,
       },
-      body: JSON.stringify({
-        model: cfg.model,
-        messages,
-        temperature: mode === 'ask' ? 0.45 : 0.65,
-        max_tokens: maxTokens,
-      }),
-      signal: AbortSignal.timeout(12000),
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(18000),
     });
 
     if (!resp.ok) {

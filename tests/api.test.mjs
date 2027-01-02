@@ -87,6 +87,60 @@ for (const [name, handler] of [
     })
   );
   assert.equal(badBase.status, 400);
+
+  // Verify GPT-6 reasoning payload (max_completion_tokens + reasoning_effort, no temperature/max_tokens)
+  // vs legacy model payload (temperature + max_tokens)
+  const origFetch = globalThis.fetch;
+  const capturedBodies = [];
+  globalThis.fetch = async (_url, opts) => {
+    capturedBodies.push(JSON.parse(opts.body));
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: '你好小棋手，准备就绪！' } }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  };
+  try {
+    const r6 = await coach.POST(
+      new Request('https://chess.iduqian.com/api/coach', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'chess.iduqian.com',
+          'x-openai-api-key': 'sk-test',
+          'x-openai-model': 'gpt-6.3-astra',
+        },
+        body: JSON.stringify({ mode: 'ask', lang: 'zh', question: '下一步怎么走？' }),
+      })
+    );
+    assert.equal(r6.status, 200);
+    const j6 = await r6.json();
+    assert.equal(j6.model, 'gpt-6.3-astra');
+    assert.equal(capturedBodies[0].model, 'gpt-6.3-astra');
+    assert.equal(capturedBodies[0].reasoning_effort, 'low');
+    assert.ok(capturedBodies[0].max_completion_tokens >= 500);
+    assert.equal(capturedBodies[0].temperature, undefined);
+    assert.equal(capturedBodies[0].max_tokens, undefined);
+
+    const rLegacy = await coach.POST(
+      new Request('https://chess.iduqian.com/api/coach', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'chess.iduqian.com',
+          'x-openai-api-key': 'sk-test',
+          'x-openai-model': 'deepseek-chat',
+        },
+        body: JSON.stringify({ mode: 'ask', lang: 'zh', question: '哪里有危险？' }),
+      })
+    );
+    assert.equal(rLegacy.status, 200);
+    assert.equal(capturedBodies[1].model, 'deepseek-chat');
+    assert.ok(capturedBodies[1].max_tokens > 0);
+    assert.ok(typeof capturedBodies[1].temperature === 'number');
+    assert.equal(capturedBodies[1].max_completion_tokens, undefined);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 }
 
 // 4. /api/stt capability probe, missing key, short audio, oversized audio

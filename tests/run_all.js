@@ -30,6 +30,7 @@ for (const suite of [
   'tests/engine.test.js',
   'tests/i18n.test.js',
   'tests/coach.test.js',
+  'tests/puzzles.test.js',
   'tests/api.test.mjs',
 ]) {
   runNode([suite]);

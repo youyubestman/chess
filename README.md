@@ -79,13 +79,9 @@
 - **Stockfish 19 Lite Single-Threaded WASM (1.8 MB, Mobile-Ready)**:
   - Lazy-loaded inside a background **Web Worker** (`vendor/stockfish/stockfish-19-lite-single.wasm`) with zero `COOP/COEP` or `SharedArrayBuffer` requirement — works smoothly on desktop, iOS Safari, Android Chrome, and WeChat WebViews, with automatic instant fallback to the built-in Minimax Alpha-Beta JS engine (`js/ai.js`).
   - **4 Quick Presets + Continuous `400–3000 Elo` Fine-Tuning**: Choose `Novice (600)`, `Easy (1000)`, `Medium (1600)`, or `Master (2400)` in one click — or drag/step/type any exact Elo from `400` to `3000` (Stockfish 19 native `UCI_LimitStrength` + `UCI_Elo` from `1320–3000`, plus human-like MultiPV calibration for `400–1319`), saved independently for `vs AI` and `Coaching` modes.
-  - **Full-Strength MultiPV-3 Hints, Voice Q&A (`🎤`) & OpenAI Smart Coach**: Powers both the **Hint** button and **OpenAI Smart Coach** Q&A (typing, 4 one-tap quick prompts, or hands-free **OpenAI Speech-to-Text** `/api/stt` via `gpt-4o-mini-transcribe` / `whisper-1` so young kids can simply talk to the coach).
-- **Teaching Match Mode (`Coaching`)**:
-  - Pairs the player against a gentle **Teaching Bot** that plays natural, forgiving moves.
-  - Selecting or dragging any own piece runs `ChessCoach.classifyTargetsForSquare()` to light up every destination square in real time:
-    - **🟢 `★` Good Moves**: Developing moves, safe captures, center control, or strong tactical threats.
-    - **🔴 `⚠️` Danger Squares**: Hanging a piece, walking into an unfavorable trade, or allowing opponent Mate-in-1.
-  - Displays an instant per-piece safety summary (e.g., *"Knight: 2 good move(s) — all safe!"*) right beside the board.
+  - **Full-Strength MultiPV-3 Hints, Live Eval Bar, Voice Q&A (`🎤`) & GPT-6 Smart Coach**: Includes a real-time vertical **Evaluation Bar** (Stockfish 19 + instant local fallback, auto-flipping with the board, hidden in Online mode for fair play), **OpenAI Smart Coach** supporting the latest **GPT-6** lineup (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.4`, or custom compatible IDs via a rich custom dropdown), multi-turn memory, SVG guide arrows, and hands-free **OpenAI Speech-to-Text** (`/api/stt`).
+- **Teaching Match Mode (`Coaching`) & 12 Step-by-Step Puzzles (`js/puzzles.js`)**:
+  - Switch between **🎓 Free Coach** (gentle Teaching Bot + real-time **🟢 `★` Good Moves** & **🔴 `⚠️` Danger Squares** safety radar) and **🧩 Puzzles** — 12 progressive 6-language training stages across 4 chapters (*Mate in 1*, *Forks & Wins*, *Pins & Promotion*, and *2-Move Combos* including Queen Sacrifice & Smothered Mate) with auto-undo on mistakes, green SVG hint arrows, and saved star progress.
 - **MY-Perspective Move Evaluator (`js/coach.js`)**:
   - Rates each move into 5 tiers (`Brilliant 👑/🤩`, `Excellent 🌟`, `Good 👍`, `Inaccuracy 🤔`, `Blunder 😱`) with an oversized icon-only circular badge at the piece's top-right corner.
   - In `vs AI`, `Coaching`, and `Online` modes, commentary stays strictly from **your own perspective** — celebrating your wins, warning on opponent checks/captures, cheering when the opponent blunders, and offering warm encouragement on defeat.

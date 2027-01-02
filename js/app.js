@@ -4,7 +4,16 @@
   const STORAGE_PREFS_KEY = 'family_chess_prefs_v1';
   const STORAGE_AI_KEY = 'family_chess_ai_key_v1';
   const STORAGE_GAME_KEY = 'family_chess_game_v1';
+  const STORAGE_PUZZLES_KEY = 'family_chess_puzzles_v1';
   const STORAGE_LAN_SESSION_KEY = 'family_chess_lan_session_v1';
+  const DEFAULT_AI_MODEL = 'gpt-6-luna';
+  const AI_MODEL_CATALOG = [
+    { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', ico: '👑', tagKey: 'aiModelTagFlagship', badgeClass: 'badge-flagship' },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', ico: '⚡', tagKey: 'aiModelTagBalanced', badgeClass: 'badge-balanced' },
+    { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', ico: '🚀', tagKey: 'aiModelTagFast', badgeClass: 'badge-fast' },
+    { id: 'gpt-6-luna', name: 'GPT-6 Luna', ico: '💨', tagKey: 'aiModelTagUltra', badgeClass: 'badge-ultra' },
+    { id: 'gpt-5.4', name: 'GPT-5.4', ico: '🔷', tagKey: 'aiModelTagCompat', badgeClass: 'badge-compat' },
+  ];
   const LAN_SESSION_TTL_MS = 30 * 60 * 1000;
   const MAX_RECONNECT_ATTEMPTS = 12;
   const RECONNECT_BACKOFF_MS = [500, 1500, 2500, 4000, 5000, 6000];
@@ -95,6 +104,7 @@
     coachAiLocal: { apiKey: '', model: '', baseUrl: '' },
     coachAiSessionOnly: false,
     coachAiModel: '',
+    aiModelDraft: DEFAULT_AI_MODEL,
     coachAiThinking: false,
     coachAiBackoffUntil: 0,
     coachAiSeq: 0,
@@ -103,6 +113,19 @@
     coachChatHistory: [], // last 6 Q&A turns [{ role, text }]
     coachVisuals: { arrows: [], squares: [] }, // SVG arrows & highlights extracted from AI coach reply
     sfEvalCache: { fen: '', cp: null, bestMove: null },
+    evalBar: { scoreType: 'cp', scoreValue: 0, fen: '', source: 'local' }, // always White's perspective
+    puzzle: {
+      active: false,
+      index: 0,
+      stepIndex: 0,
+      solvedIds: [],
+      status: 'playing', // 'playing' | 'replying' | 'wrong' | 'solved'
+      feedbackKey: '',
+      feedbackTone: '',
+      hintText: '',
+      wrongTimer: null,
+      replyTimer: null,
+    },
     reviewPly: null, // null = live game; 0..history.length-1 = historical replay ply
     reviewCache: { sig: '', engine: null },
     voiceInput: {
@@ -177,6 +200,10 @@
 
   // DOM references
   const dom = {
+    evalBar: document.getElementById('eval-bar'),
+    evalBarFill: document.getElementById('eval-bar-fill'),
+    evalBarLabelTop: document.getElementById('eval-bar-label-top'),
+    evalBarLabelBottom: document.getElementById('eval-bar-label-bottom'),
     boardGrid: document.getElementById('board-grid'),
     boardArrowsLayer: document.getElementById('board-arrows-layer'),
     animLayer: document.getElementById('anim-layer'),
@@ -222,7 +249,14 @@
     btnAiSettingsClose: document.getElementById('btn-ai-settings-close'),
     aiKeyInput: document.getElementById('ai-key-input'),
     btnAiToggleKey: document.getElementById('btn-ai-toggle-key'),
-    aiModelInput: document.getElementById('ai-model-input'),
+    aiModelPickerWrap: document.getElementById('ai-model-picker-wrap'),
+    btnAiModelPicker: document.getElementById('btn-ai-model-picker'),
+    aiModelTriggerIco: document.getElementById('ai-model-trigger-ico'),
+    aiModelTriggerName: document.getElementById('ai-model-trigger-name'),
+    aiModelTriggerId: document.getElementById('ai-model-trigger-id'),
+    aiModelTriggerBadge: document.getElementById('ai-model-trigger-badge'),
+    aiModelPopover: document.getElementById('ai-model-popover'),
+    aiModelCustomInput: document.getElementById('ai-model-custom-input'),
     aiBaseUrlInput: document.getElementById('ai-baseurl-input'),
     aiSessionOnly: document.getElementById('ai-session-only'),
     aiSettingsStatus: document.getElementById('ai-settings-status'),
@@ -241,6 +275,19 @@
     modePickerLabel: document.getElementById('mode-picker-label'),
     modePopover: document.getElementById('mode-popover'),
     teachOptions: document.getElementById('teach-options'),
+    btnTeachFree: document.getElementById('btn-teach-free'),
+    btnTeachPuzzles: document.getElementById('btn-teach-puzzles'),
+    teachPuzzleTabCount: document.getElementById('teach-puzzle-tab-count'),
+    teachRadarView: document.getElementById('teach-radar-view'),
+    teachPuzzleView: document.getElementById('teach-puzzle-view'),
+    puzzleChapterBadge: document.getElementById('puzzle-chapter-badge'),
+    puzzleTitle: document.getElementById('puzzle-title'),
+    puzzleProgressPill: document.getElementById('puzzle-progress-pill'),
+    puzzleStageDots: document.getElementById('puzzle-stage-dots'),
+    puzzleGoalLine: document.getElementById('puzzle-goal-line'),
+    btnPuzzleHint: document.getElementById('btn-puzzle-hint'),
+    btnPuzzleRetry: document.getElementById('btn-puzzle-retry'),
+    btnPuzzleNext: document.getElementById('btn-puzzle-next'),
     teachStatusLine: document.getElementById('teach-status-line'),
     aiOptions: document.getElementById('ai-options'),
     difficultyPickerWrap: document.getElementById('difficulty-picker-wrap'),
@@ -486,7 +533,7 @@
   }
 
   function saveGameState() {
-    if (state.mode === 'lan') return; // 联机对局不覆盖本地存档
+    if (state.mode === 'lan' || isPuzzleActive()) return; // 联机对局与闯关练习不覆盖本地自由对局存档
     try {
       const moves = state.engine.history.map((m) => ({
         fr: m.from.row,
@@ -611,6 +658,10 @@
       if (state.lan.peerName) return state.lan.peerName;
       return state.lan.phase === 'connected' ? side : t('waitingOpponent');
     }
+    if (isPuzzleActive()) {
+      const puz = getCurrentPuzzle();
+      if (puz && color !== puz.playerColor) return t('puzzlePlayerBot');
+    }
     if (state.mode === 'teach' && color !== state.humanColor) {
       return t('teachDisplayName', { level: formatBotLevelBadge(state.teachElo) });
     }
@@ -618,6 +669,365 @@
       return t('aiDisplayName', { level: formatBotLevelBadge(state.aiElo) });
     }
     return state.playerNames[color] || side;
+  }
+
+  function isPuzzleActive() {
+    return (
+      state.mode === 'teach' &&
+      Boolean(state.puzzle && state.puzzle.active) &&
+      typeof ChessPuzzles !== 'undefined' &&
+      Array.isArray(ChessPuzzles.PUZZLES) &&
+      ChessPuzzles.PUZZLES.length > 0
+    );
+  }
+
+  function getCurrentPuzzle() {
+    if (typeof ChessPuzzles === 'undefined' || !Array.isArray(ChessPuzzles.PUZZLES) || ChessPuzzles.PUZZLES.length === 0) {
+      return null;
+    }
+    const idx = Math.max(0, Math.min(ChessPuzzles.PUZZLES.length - 1, state.puzzle.index || 0));
+    return ChessPuzzles.PUZZLES[idx];
+  }
+
+  function loadPuzzleProgress() {
+    state.puzzle.solvedIds = [];
+    if (typeof ChessPuzzles === 'undefined' || !Array.isArray(ChessPuzzles.PUZZLES)) return;
+    const valid = new Set(ChessPuzzles.PUZZLES.map((p) => p.id));
+    try {
+      const raw = localStorage.getItem(STORAGE_PUZZLES_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        state.puzzle.solvedIds = Array.from(new Set(arr.filter((id) => valid.has(id))));
+      }
+    } catch (_) {}
+  }
+
+  function savePuzzleProgress() {
+    try {
+      localStorage.setItem(STORAGE_PUZZLES_KEY, JSON.stringify(state.puzzle.solvedIds));
+    } catch (_) {}
+  }
+
+  function clearPuzzleTimers() {
+    if (state.puzzle.wrongTimer) {
+      clearTimeout(state.puzzle.wrongTimer);
+      state.puzzle.wrongTimer = null;
+    }
+    if (state.puzzle.replyTimer) {
+      clearTimeout(state.puzzle.replyTimer);
+      state.puzzle.replyTimer = null;
+    }
+  }
+
+  function loadPuzzle(index, opts) {
+    if (typeof ChessPuzzles === 'undefined' || !ChessPuzzles.PUZZLES.length) return;
+    const total = ChessPuzzles.PUZZLES.length;
+    const safeIdx = ((index % total) + total) % total;
+    const puzzle = ChessPuzzles.PUZZLES[safeIdx];
+
+    cancelAI();
+    stopClockLoop();
+    clearPuzzleTimers();
+    clearCoachEval();
+
+    state.puzzle.active = true;
+    state.puzzle.index = safeIdx;
+    state.puzzle.stepIndex = 0;
+    state.puzzle.status = 'playing';
+    state.puzzle.feedbackKey = '';
+    state.puzzle.feedbackTone = '';
+    state.puzzle.hintText = '';
+
+    state.engine = new ChessEngine();
+    state.engine.loadFEN(puzzle.fen);
+    state.humanColor = puzzle.playerColor;
+    state.flipped = puzzle.playerColor === 'b';
+    state.selected = null;
+    state.legalTargets = [];
+    state.teachSafetyMap = null;
+    state.hintMove = null;
+    state.pendingPromotion = null;
+    state.gameOverShown = false;
+    state.reviewPly = null;
+    dom.gameoverModal.classList.add('hidden');
+    dom.promoModal.classList.add('hidden');
+
+    const titleText = ChessPuzzles.getPuzzleText(puzzle, 'title', state.lang);
+    const goalText = ChessPuzzles.getPuzzleText(puzzle, 'goal', state.lang);
+    state.coachCustomReply = {
+      text: goalText,
+      tier: 'good',
+      badgeText: t('puzzleStageLabel', { n: safeIdx + 1, title: titleText }),
+      interrupt: Boolean(opts && opts.speak),
+    };
+
+    renderAll();
+    renderCoachCard(false, Boolean(opts && opts.speak));
+  }
+
+  function enterPuzzleMode(targetIndex) {
+    if (typeof ChessPuzzles === 'undefined' || !ChessPuzzles.PUZZLES.length) return;
+    let idx = typeof targetIndex === 'number' ? targetIndex : -1;
+    if (idx < 0) {
+      const solved = new Set(state.puzzle.solvedIds);
+      idx = ChessPuzzles.PUZZLES.findIndex((p) => !solved.has(p.id));
+      if (idx < 0) idx = 0;
+    }
+    loadPuzzle(idx, { speak: false });
+  }
+
+  function exitPuzzleMode(skipNewGame) {
+    clearPuzzleTimers();
+    if (!state.puzzle.active) return;
+    state.puzzle.active = false;
+    state.puzzle.status = 'playing';
+    state.puzzle.feedbackKey = '';
+    state.puzzle.feedbackTone = '';
+    state.puzzle.hintText = '';
+    if (!skipNewGame) {
+      startNewGame();
+    }
+  }
+
+  function showPuzzleHint() {
+    if (!isPuzzleActive() || state.puzzle.status !== 'playing') return;
+    const puzzle = getCurrentPuzzle();
+    if (!puzzle) return;
+    const stepSpec = puzzle.steps[state.puzzle.stepIndex];
+    const uci = ChessPuzzles.getPrimaryStepUci(stepSpec);
+    if (!uci || uci.length < 4) return;
+    const from = ChessEngine.algebraicToCoord(uci.slice(0, 2));
+    const to = ChessEngine.algebraicToCoord(uci.slice(2, 4));
+    if (!from || !to) return;
+
+    const hintBody = ChessPuzzles.getPuzzleText(puzzle, 'hint', state.lang);
+    const fullHint = t('puzzleHintPrefix', { text: hintBody });
+    state.puzzle.hintText = fullHint;
+    state.puzzle.feedbackKey = '';
+    state.puzzle.feedbackTone = 'hint';
+    state.hintMove = { from, to, info: null, text: fullHint };
+    state.selected = null;
+    state.legalTargets = [];
+    state.coachCustomReply = {
+      text: fullHint,
+      tier: 'excellent',
+      badgeText: t('coachBadge_hint'),
+      interrupt: true,
+    };
+    renderBoard();
+    renderStatusCard();
+    renderTeachStatus();
+    renderCoachCard(true, true);
+  }
+
+  function handlePuzzleMovePlayed(rec, uci) {
+    const puzzle = getCurrentPuzzle();
+    if (!puzzle) return;
+    const expected = puzzle.steps[state.puzzle.stepIndex];
+    const status = state.engine.getGameStatus();
+    const isAltCheckmate =
+      state.puzzle.stepIndex === puzzle.steps.length - 1 &&
+      status.status === 'checkmate' &&
+      status.winner === puzzle.playerColor;
+    const matched = ChessPuzzles.matchesStepMove(expected, uci) || isAltCheckmate;
+
+    if (!matched) {
+      state.puzzle.status = 'wrong';
+      state.puzzle.feedbackKey = 'puzzleWrong';
+      state.puzzle.feedbackTone = 'wrong';
+      state.puzzle.hintText = '';
+      state.coachCustomReply = {
+        text: t('puzzleWrong'),
+        tier: 'inaccuracy',
+        badgeText: t('coachBadge_inaccuracy'),
+        interrupt: true,
+      };
+      renderAll();
+      renderCoachCard(true, true);
+
+      const expectedIndex = state.puzzle.index;
+      clearPuzzleTimers();
+      state.puzzle.wrongTimer = setTimeout(() => {
+        state.puzzle.wrongTimer = null;
+        if (!isPuzzleActive() || state.puzzle.index !== expectedIndex) return;
+        state.engine.undoMove();
+        state.puzzle.status = 'playing';
+        renderAll();
+      }, 680);
+      return;
+    }
+
+    // Correct move!
+    state.puzzle.stepIndex++;
+    state.puzzle.hintText = '';
+
+    if (state.puzzle.stepIndex < puzzle.steps.length) {
+      // Multi-step puzzle: execute opponent's scripted reply after a brief pause
+      state.puzzle.status = 'replying';
+      state.puzzle.feedbackKey = 'puzzleStepGood';
+      state.puzzle.feedbackTone = 'good';
+      state.coachCustomReply = {
+        text: t('puzzleStepGood'),
+        tier: 'excellent',
+        badgeText: t('coachBadge_excellent'),
+        interrupt: true,
+      };
+      renderAll();
+      renderCoachCard(true, true);
+
+      const replySpec = puzzle.steps[state.puzzle.stepIndex];
+      const replyUci = ChessPuzzles.getPrimaryStepUci(replySpec);
+      const from = ChessEngine.algebraicToCoord(replyUci.slice(0, 2));
+      const to = ChessEngine.algebraicToCoord(replyUci.slice(2, 4));
+      const promo = replyUci.length >= 5 ? replyUci[4] : null;
+      const expectedIndex = state.puzzle.index;
+
+      clearPuzzleTimers();
+      state.puzzle.replyTimer = setTimeout(() => {
+        state.puzzle.replyTimer = null;
+        if (!isPuzzleActive() || state.puzzle.index !== expectedIndex || !from || !to) return;
+        const movingPiece = state.engine.getPiece(from.row, from.col);
+        const applyReply = () => {
+          if (!isPuzzleActive() || state.puzzle.index !== expectedIndex) return;
+          const replyRec = state.engine.makeMove(from.row, from.col, to.row, to.col, promo);
+          if (replyRec) {
+            if (replyRec.givesCheck) ChessSound.playCheck();
+            else if (replyRec.captured) ChessSound.playCapture();
+            else ChessSound.playMove();
+          }
+          state.puzzle.stepIndex++;
+          state.puzzle.status = 'playing';
+          renderAll();
+        };
+        if (movingPiece) {
+          animatePieceSlide(from.row, from.col, to.row, to.col, movingPiece, applyReply);
+        } else {
+          applyReply();
+        }
+      }, 480);
+      return;
+    }
+
+    // Stage Solved!
+    if (!state.puzzle.solvedIds.includes(puzzle.id)) {
+      state.puzzle.solvedIds.push(puzzle.id);
+      savePuzzleProgress();
+    }
+    const allDone = state.puzzle.solvedIds.length >= ChessPuzzles.PUZZLES.length;
+    state.puzzle.status = 'solved';
+    state.puzzle.feedbackKey = allDone ? 'puzzleAllDone' : 'puzzleSolved';
+    state.puzzle.feedbackTone = 'solved';
+    ChessSound.playWin();
+    state.coachCustomReply = {
+      text: t(state.puzzle.feedbackKey),
+      tier: 'brilliant',
+      badgeText: t('coachBadge_brilliant_alt'),
+      interrupt: true,
+    };
+    renderAll();
+    renderCoachCard(true, true);
+  }
+
+  function evalToWhiteWinPct(scoreType, scoreValue) {
+    if (scoreType === 'mate') {
+      return scoreValue > 0 ? 97 : 3;
+    }
+    const clamped = Math.max(-1800, Math.min(1800, Number(scoreValue) || 0));
+    const pct = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
+    return Math.max(4, Math.min(96, pct));
+  }
+
+  function updateEvalBarFromEngine(eng) {
+    const target = eng || getDisplayedEngine();
+    if (!target) return;
+    const fen = target.toFEN();
+    if (state.evalBar.fen === fen && state.evalBar.source === 'stockfish') return;
+
+    const status = target.getGameStatus();
+    if (status.status === 'checkmate') {
+      state.evalBar = {
+        scoreType: 'mate',
+        scoreValue: status.winner === 'w' ? 1 : -1,
+        fen,
+        source: 'local',
+      };
+      return;
+    }
+    if (status.isOver) {
+      state.evalBar = { scoreType: 'cp', scoreValue: 0, fen, source: 'local' };
+      return;
+    }
+    const cp = typeof ChessAI !== 'undefined' && ChessAI.evaluateBoard ? ChessAI.evaluateBoard(target, 'w') : 0;
+    state.evalBar = { scoreType: 'cp', scoreValue: Math.round(cp), fen, source: 'local' };
+  }
+
+  function updateEvalBarFromStockfish(turnColor, scoreType, scoreValue, fen) {
+    const displayed = getDisplayedEngine();
+    if (!displayed || (fen && displayed.toFEN() !== fen)) return;
+    const sign = turnColor === 'w' ? 1 : -1;
+    const whiteVal = (Number(scoreValue) || 0) * sign;
+    state.evalBar = {
+      scoreType: scoreType === 'mate' ? 'mate' : 'cp',
+      scoreValue: whiteVal,
+      fen: displayed.toFEN(),
+      source: 'stockfish',
+    };
+    renderEvalBar();
+  }
+
+  function renderEvalBar() {
+    if (!dom.evalBar || !dom.evalBarFill) return;
+    const hideBar = state.mode === 'lan';
+    dom.evalBar.classList.toggle('hidden', hideBar);
+    if (hideBar) return;
+
+    const displayed = getDisplayedEngine();
+    if (displayed && state.evalBar.fen !== displayed.toFEN()) {
+      updateEvalBarFromEngine(displayed);
+    }
+
+    const { scoreType, scoreValue } = state.evalBar;
+    const whitePct = evalToWhiteWinPct(scoreType, scoreValue);
+    dom.evalBar.classList.toggle('is-flipped', Boolean(state.flipped));
+    dom.evalBarFill.style.height = `${whitePct.toFixed(1)}%`;
+
+    let label = '0.0';
+    let tooltip = t('evalEqual');
+    const whiteAhead = scoreType === 'mate' ? scoreValue > 0 : scoreValue >= 0;
+
+    if (scoreType === 'mate') {
+      const n = Math.max(1, Math.abs(Math.round(scoreValue)));
+      label = `M${n}`;
+      tooltip = whiteAhead ? t('evalWhiteMate', { n }) : t('evalBlackMate', { n });
+    } else if (Math.abs(scoreValue) < 15) {
+      label = '0.0';
+      tooltip = t('evalEqual');
+    } else {
+      const pawns = Math.abs(scoreValue) / 100;
+      const scoreStr = pawns >= 10 ? pawns.toFixed(0) : pawns.toFixed(1);
+      label = pawns >= 10 ? scoreStr : `+${scoreStr}`;
+      tooltip = whiteAhead ? t('evalWhiteAdv', { score: scoreStr }) : t('evalBlackAdv', { score: scoreStr });
+    }
+
+    dom.evalBar.setAttribute('aria-valuenow', String(Math.round((whitePct - 50) * 2)));
+    dom.evalBar.title = tooltip;
+
+    const showOnTop = state.flipped ? whiteAhead : !whiteAhead;
+    const textCls = whiteAhead ? 'is-dark-text' : 'is-light-text';
+    if (dom.evalBarLabelTop && dom.evalBarLabelBottom) {
+      dom.evalBarLabelTop.classList.remove('is-dark-text', 'is-light-text');
+      dom.evalBarLabelBottom.classList.remove('is-dark-text', 'is-light-text');
+      if (showOnTop) {
+        dom.evalBarLabelTop.textContent = label;
+        dom.evalBarLabelTop.classList.add(textCls);
+        dom.evalBarLabelBottom.textContent = '';
+      } else {
+        dom.evalBarLabelBottom.textContent = label;
+        dom.evalBarLabelBottom.classList.add(textCls);
+        dom.evalBarLabelTop.textContent = '';
+      }
+    }
   }
 
   function isReviewingHistory() {
@@ -638,6 +1048,10 @@
       return state.reviewCache.engine;
     }
     const replay = new ChessEngine();
+    if (isPuzzleActive()) {
+      const puz = getCurrentPuzzle();
+      if (puz) replay.loadFEN(puz.fen);
+    }
     for (let i = 0; i < ply && i < hist.length; i++) {
       const m = hist[i];
       replay.makeMove(m.from.row, m.from.col, m.to.row, m.to.col, m.promotion || null);
@@ -657,6 +1071,7 @@
       state.teachSafetyMap = null;
     }
     renderBoard();
+    renderEvalBar();
     renderStatusCard();
     renderHistory();
     renderControls();
@@ -664,6 +1079,15 @@
 
   function isHumanTurn() {
     if (isReviewingHistory()) return false;
+    if (isPuzzleActive()) {
+      const puz = getCurrentPuzzle();
+      return Boolean(
+        puz &&
+          state.puzzle.status === 'playing' &&
+          !state.pendingPromotion &&
+          state.engine.turn === puz.playerColor
+      );
+    }
     const status = state.engine.getGameStatus();
     if (status.isOver) return false;
     if (state.pendingPromotion) return false;
@@ -1201,7 +1625,9 @@
       dom.statusCard.classList.add('is-check');
       dom.statusTitle.textContent = t('statusCheckTitle', { name: turnName });
       if (state.hintMove) {
-        dom.statusTip.textContent = ChessI18n.formatHint(state.hintMove.info);
+        dom.statusTip.textContent = state.hintMove.info
+          ? ChessI18n.formatHint(state.hintMove.info)
+          : state.hintMove.text || '';
       } else {
         dom.statusTip.textContent = t('statusCheckTip', { side: sideText });
       }
@@ -1225,7 +1651,9 @@
     }
 
     if (state.hintMove) {
-      dom.statusTip.textContent = ChessI18n.formatHint(state.hintMove.info);
+      dom.statusTip.textContent = state.hintMove.info
+        ? ChessI18n.formatHint(state.hintMove.info)
+        : state.hintMove.text || '';
     } else if (state.selected) {
       const p = state.engine.getPiece(state.selected.row, state.selected.col);
       if (p) {
@@ -1449,10 +1877,10 @@
   function refreshCoachAiAvailability() {
     if (state.coachAiLocal.apiKey) {
       state.coachAiStatus = 'enabled';
-      state.coachAiModel = state.coachAiLocal.model || 'gpt-4o-mini';
+      state.coachAiModel = state.coachAiLocal.model || DEFAULT_AI_MODEL;
     } else if (state.coachAiServerEnabled) {
       state.coachAiStatus = 'enabled';
-      state.coachAiModel = state.coachAiServerModel || 'gpt-4o-mini';
+      state.coachAiModel = state.coachAiServerModel || DEFAULT_AI_MODEL;
     } else {
       state.coachAiStatus = 'disabled';
       state.coachAiModel = '';
@@ -1516,7 +1944,7 @@
         const data = await resp.json().catch(() => null);
         if (data && data.enabled) {
           state.coachAiServerEnabled = true;
-          state.coachAiServerModel = data.model || 'gpt-4o-mini';
+          state.coachAiServerModel = data.model || DEFAULT_AI_MODEL;
         } else {
           state.coachAiServerEnabled = false;
           state.coachAiServerModel = '';
@@ -1530,9 +1958,69 @@
     refreshCoachAiAvailability();
   }
 
+  function isReasoningFamilyModel(model) {
+    return /^(gpt-6|gpt-5|o1|o3|o4)/.test(String(model || '').trim().toLowerCase());
+  }
+
+  function findAiModelPreset(modelId) {
+    const id = String(modelId || '').trim();
+    return AI_MODEL_CATALOG.find((item) => item.id === id) || null;
+  }
+
+  function closeAiModelPopover() {
+    if (dom.aiModelPopover) dom.aiModelPopover.classList.add('hidden');
+    if (dom.btnAiModelPicker) dom.btnAiModelPicker.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleAiModelPopover() {
+    if (!dom.aiModelPopover || !dom.btnAiModelPicker) return;
+    const willOpen = dom.aiModelPopover.classList.contains('hidden');
+    dom.aiModelPopover.classList.toggle('hidden', !willOpen);
+    dom.btnAiModelPicker.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  }
+
+  function syncAiModelPickerUI(selectedValue, customText) {
+    const isCustom = selectedValue === '__custom__';
+    const preset = isCustom ? null : findAiModelPreset(selectedValue) || findAiModelPreset(DEFAULT_AI_MODEL);
+    state.aiModelDraft = isCustom ? '__custom__' : preset.id;
+
+    if (dom.aiModelTriggerIco) {
+      dom.aiModelTriggerIco.textContent = isCustom ? '✏️' : preset.ico;
+    }
+    if (dom.aiModelTriggerName) {
+      dom.aiModelTriggerName.textContent = isCustom ? t('aiModelCustomLabel') : preset.name;
+    }
+    if (dom.aiModelTriggerId) {
+      const customVal =
+        typeof customText === 'string'
+          ? customText.trim()
+          : dom.aiModelCustomInput
+            ? dom.aiModelCustomInput.value.trim()
+            : '';
+      dom.aiModelTriggerId.textContent = isCustom ? customVal || 'custom' : preset.id;
+    }
+    if (dom.aiModelTriggerBadge) {
+      dom.aiModelTriggerBadge.className = `ai-model-badge ${isCustom ? 'badge-custom' : preset.badgeClass}`;
+      dom.aiModelTriggerBadge.textContent = t(isCustom ? 'aiModelTagCustom' : preset.tagKey);
+    }
+    if (dom.aiModelPopover) {
+      dom.aiModelPopover.querySelectorAll('.ai-model-option').forEach((btn) => {
+        const active = btn.dataset.modelValue === state.aiModelDraft;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+    if (dom.aiModelCustomInput) {
+      if (typeof customText === 'string') {
+        dom.aiModelCustomInput.value = customText;
+      }
+      dom.aiModelCustomInput.classList.toggle('hidden', !isCustom);
+    }
+  }
+
   async function directOpenAIFallback(mode, context, question, cfg, signal, chatHistory) {
     const baseUrl = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-    const model = cfg.model || 'gpt-4o-mini';
+    const model = cfg.model || DEFAULT_AI_MODEL;
     const langNames = {
       zh: 'Simplified Chinese',
       ja: 'Japanese',
@@ -1554,18 +2042,27 @@
       mode === 'ask' && Array.isArray(chatHistory)
         ? chatHistory.slice(-6).map((m) => ({ role: m.role, content: m.text }))
         : [];
+    const messages = [{ role: 'system', content: sys }, ...prior, { role: 'user', content: usr }];
+    const payload = isReasoningFamilyModel(model)
+      ? {
+          model,
+          messages,
+          reasoning_effort: 'low',
+          max_completion_tokens: mode === 'test' ? 180 : mode === 'ask' ? 750 : 500,
+        }
+      : {
+          model,
+          messages,
+          temperature: mode === 'ask' ? 0.45 : 0.65,
+          max_tokens: mode === 'ask' ? 115 : 75,
+        };
     const resp = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cfg.apiKey}`,
       },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'system', content: sys }, ...prior, { role: 'user', content: usr }],
-        temperature: mode === 'ask' ? 0.45 : 0.65,
-        max_tokens: mode === 'ask' ? 115 : 75,
-      }),
+      body: JSON.stringify(payload),
       signal,
     });
     if (!resp.ok) {
@@ -1661,24 +2158,32 @@
   function openAiSettingsModal() {
     if (!dom.aiSettingsModal) return;
     closeAllTopPopovers();
+    closeAiModelPopover();
     if (dom.aiKeyInput) {
       dom.aiKeyInput.value = state.coachAiLocal.apiKey || '';
       dom.aiKeyInput.type = 'password';
     }
-    if (dom.aiModelInput) dom.aiModelInput.value = state.coachAiLocal.model || '';
+    const savedModel = (state.coachAiLocal.model || '').trim();
+    if (!savedModel) {
+      syncAiModelPickerUI(DEFAULT_AI_MODEL, '');
+    } else if (findAiModelPreset(savedModel)) {
+      syncAiModelPickerUI(savedModel, '');
+    } else {
+      syncAiModelPickerUI('__custom__', savedModel);
+    }
     if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = state.coachAiLocal.baseUrl || '';
     if (dom.aiSessionOnly) dom.aiSessionOnly.checked = Boolean(state.coachAiSessionOnly);
 
     if (state.coachAiLocal.apiKey) {
       setAiSettingsStatus(
         t(state.coachAiSessionOnly ? 'aiStatusSessionSaved' : 'aiStatusLocalSaved', {
-          model: state.coachAiLocal.model || 'gpt-4o-mini',
+          model: state.coachAiLocal.model || DEFAULT_AI_MODEL,
         }),
         'ok'
       );
     } else if (state.coachAiServerEnabled) {
       setAiSettingsStatus(
-        t('aiStatusServerActive', { model: state.coachAiServerModel || 'gpt-4o-mini' }),
+        t('aiStatusServerActive', { model: state.coachAiServerModel || DEFAULT_AI_MODEL }),
         'ok'
       );
     } else {
@@ -1689,13 +2194,20 @@
   }
 
   function closeAiSettingsModal() {
+    closeAiModelPopover();
     if (dom.aiSettingsModal) dom.aiSettingsModal.classList.add('hidden');
   }
 
   function readAiSettingsInputs() {
+    const selectedModel =
+      state.aiModelDraft === '__custom__'
+        ? dom.aiModelCustomInput
+          ? dom.aiModelCustomInput.value.trim()
+          : ''
+        : state.aiModelDraft || DEFAULT_AI_MODEL;
     return {
       apiKey: dom.aiKeyInput ? dom.aiKeyInput.value.trim() : '',
-      model: dom.aiModelInput ? dom.aiModelInput.value.trim() : '',
+      model: selectedModel,
       baseUrl: dom.aiBaseUrlInput ? dom.aiBaseUrlInput.value.trim() : '',
     };
   }
@@ -1709,12 +2221,12 @@
     }
     if (dom.btnAiTest) dom.btnAiTest.disabled = true;
     setAiSettingsStatus(t('aiStatusTesting'), '');
-    const res = await requestOpenAICoach('test', {}, '', 10000, cfg);
+    const res = await requestOpenAICoach('test', {}, '', 15000, cfg);
     if (dom.btnAiTest) dom.btnAiTest.disabled = false;
 
     if (res.ok && res.reply) {
       setAiSettingsStatus(
-        t('aiStatusTestOk', { model: res.model || cfg.model || 'gpt-4o-mini', reply: res.reply }),
+        t('aiStatusTestOk', { model: res.model || cfg.model || DEFAULT_AI_MODEL, reply: res.reply }),
         'ok'
       );
     } else if (res.code === 'AUTH_ERROR') {
@@ -1747,7 +2259,7 @@
   function handleClearAiSettings() {
     saveLocalAiConfig({ apiKey: '', model: '', baseUrl: '' }, false);
     if (dom.aiKeyInput) dom.aiKeyInput.value = '';
-    if (dom.aiModelInput) dom.aiModelInput.value = '';
+    syncAiModelPickerUI(DEFAULT_AI_MODEL, '');
     if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = '';
     if (dom.aiSessionOnly) dom.aiSessionOnly.checked = false;
     setAiSettingsStatus(t('aiStatusNotSet'), '');
@@ -1899,13 +2411,14 @@
   }
 
   function preAnalyzeForCoach() {
-    if (!state.coachEnabled || state.aiThinking || isReviewingHistory()) return;
+    if (state.aiThinking || isReviewingHistory() || isPuzzleActive()) return;
     if (state.mode !== 'ai' && state.mode !== 'teach') return;
     if (state.engine.turn !== state.humanColor || state.engine.getGameStatus().isOver) return;
     if (typeof ChessStockfish === 'undefined' || ChessStockfish.getStatus() !== 'ready') return;
     const fen = state.engine.toFEN();
     if (state.sfEvalCache.fen === fen && state.sfEvalCache.cp !== null) return;
     const snap = state.engine.clone();
+    const turnColor = snap.turn;
     ChessStockfish.analyzePosition(snap, { profile: 'coachEval' })
       .then((res) => {
         if (!res || !Array.isArray(res.candidates) || res.candidates.length === 0) return;
@@ -1915,6 +2428,7 @@
           cp: sfScoreToCp(top.scoreType, top.scoreValue),
           bestMove: top.move || null,
         };
+        updateEvalBarFromStockfish(turnColor, top.scoreType, top.scoreValue, fen);
       })
       .catch(() => {});
   }
@@ -1982,7 +2496,7 @@
         lastMoveRecord: moveRecord,
       });
 
-      requestOpenAICoach('move', ctx, '', 5500).then((res) => {
+      requestOpenAICoach('move', ctx, '', 9500).then((res) => {
         if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
         state.coachAiThinking = false;
         if (res.ok && res.reply) {
@@ -2060,7 +2574,7 @@
       } catch (_) {}
     }
 
-    const res = await requestOpenAICoach('ask', ctx, question, 11000, null, state.coachChatHistory);
+    const res = await requestOpenAICoach('ask', ctx, question, 16000, null, state.coachChatHistory);
     if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
 
     state.coachAiThinking = false;
@@ -2589,8 +3103,67 @@
   }
 
   function renderTeachStatus() {
-    if (!dom.teachStatusLine) return;
     if (state.mode !== 'teach') return;
+    const puzzleMode = isPuzzleActive();
+    const totalPuzzles =
+      typeof ChessPuzzles !== 'undefined' && Array.isArray(ChessPuzzles.PUZZLES) ? ChessPuzzles.PUZZLES.length : 12;
+    const solvedCount = state.puzzle.solvedIds.length;
+
+    if (dom.btnTeachFree) {
+      dom.btnTeachFree.classList.toggle('active', !puzzleMode);
+      dom.btnTeachFree.setAttribute('aria-selected', !puzzleMode ? 'true' : 'false');
+    }
+    if (dom.btnTeachPuzzles) {
+      dom.btnTeachPuzzles.classList.toggle('active', puzzleMode);
+      dom.btnTeachPuzzles.setAttribute('aria-selected', puzzleMode ? 'true' : 'false');
+    }
+    if (dom.teachPuzzleTabCount) {
+      dom.teachPuzzleTabCount.textContent = `${solvedCount}/${totalPuzzles}`;
+    }
+    if (dom.teachRadarView) dom.teachRadarView.classList.toggle('hidden', puzzleMode);
+    if (dom.teachPuzzleView) dom.teachPuzzleView.classList.toggle('hidden', !puzzleMode);
+
+    if (puzzleMode) {
+      const puz = getCurrentPuzzle();
+      if (!puz) return;
+      if (dom.puzzleChapterBadge) {
+        dom.puzzleChapterBadge.textContent = t(`puzzleChapter_${puz.chapter}`);
+      }
+      if (dom.puzzleTitle) {
+        dom.puzzleTitle.textContent = `${state.puzzle.index + 1}. ${ChessPuzzles.getPuzzleText(puz, 'title', state.lang)}`;
+      }
+      if (dom.puzzleProgressPill) {
+        dom.puzzleProgressPill.textContent = t('puzzleProgress', { done: solvedCount, total: totalPuzzles });
+      }
+      if (dom.puzzleStageDots) {
+        const solvedSet = new Set(state.puzzle.solvedIds);
+        dom.puzzleStageDots.innerHTML = ChessPuzzles.PUZZLES.map((item, idx) => {
+          const isCur = idx === state.puzzle.index;
+          const isSolved = solvedSet.has(item.id);
+          const cls = `puzzle-stage-btn${isSolved ? ' is-solved' : ''}${isCur ? ' is-current' : ''}`;
+          const label = isSolved && !isCur ? `${idx + 1}✓` : `${idx + 1}`;
+          return `<button type="button" class="${cls}" data-puzzle-index="${idx}" title="${ChessPuzzles.getPuzzleText(item, 'title', state.lang)}">${label}</button>`;
+        }).join('');
+      }
+      if (dom.puzzleGoalLine) {
+        dom.puzzleGoalLine.classList.remove('is-solved', 'is-wrong', 'is-hint');
+        if (state.puzzle.hintText) {
+          dom.puzzleGoalLine.textContent = state.puzzle.hintText;
+          dom.puzzleGoalLine.classList.add('is-hint');
+        } else if (state.puzzle.feedbackKey) {
+          dom.puzzleGoalLine.textContent = t(state.puzzle.feedbackKey);
+          if (state.puzzle.feedbackTone === 'solved') dom.puzzleGoalLine.classList.add('is-solved');
+          else if (state.puzzle.feedbackTone === 'wrong') dom.puzzleGoalLine.classList.add('is-wrong');
+        } else {
+          dom.puzzleGoalLine.textContent = ChessPuzzles.getPuzzleText(puz, 'goal', state.lang);
+        }
+      }
+      if (dom.btnPuzzleHint) dom.btnPuzzleHint.disabled = state.puzzle.status !== 'playing';
+      if (dom.btnPuzzleNext) dom.btnPuzzleNext.classList.toggle('is-ready', state.puzzle.status === 'solved');
+      return;
+    }
+
+    if (!dom.teachStatusLine) return;
     if (!state.selected || !state.teachSafetyMap || state.teachSafetyMap.size === 0) {
       dom.teachStatusLine.textContent = t('teachTipIdle');
       return;
@@ -2678,16 +3251,20 @@
   function renderControls() {
     const status = state.engine.getGameStatus();
     const isBot = state.mode === 'ai' || state.mode === 'teach';
+    const puzzleMode = isPuzzleActive();
     const canUndo =
+      !puzzleMode &&
       state.engine.history.length > 0 &&
       !state.pendingPromotion &&
       !(isBot && state.engine.history.length === 1 && state.humanColor === 'b' && !status.isOver);
 
     dom.btnUndo.disabled = !canUndo;
     dom.btnUndo.title = '';
-    dom.btnHint.disabled = status.isOver || state.aiThinking || !isHumanTurn();
-    dom.btnDraw.disabled = status.isOver || state.engine.history.length === 0;
-    dom.btnResign.disabled = status.isOver;
+    dom.btnHint.disabled = puzzleMode
+      ? state.puzzle.status !== 'playing'
+      : status.isOver || state.aiThinking || !isHumanTurn();
+    dom.btnDraw.disabled = puzzleMode || status.isOver || state.engine.history.length === 0;
+    dom.btnResign.disabled = puzzleMode || status.isOver;
     dom.btnRestart.disabled = false;
 
     const isLan = state.mode === 'lan';
@@ -2845,6 +3422,7 @@
 
   function renderAll() {
     renderBoard();
+    renderEvalBar();
     renderPlayerBars();
     renderStatusCard();
     renderCoachCard(false);
@@ -2958,6 +3536,19 @@
       state.hintMove = null;
       state.pendingPromotion = null;
 
+      if (isPuzzleActive() && !fromRemote) {
+        const uci =
+          ChessEngine.coordToAlgebraic(fromRow, fromCol) +
+          ChessEngine.coordToAlgebraic(toRow, toCol) +
+          (rec.promotion || '');
+        if (rec.givesCheck) ChessSound.playCheck();
+        else if (rec.promotion) ChessSound.playPromote();
+        else if (rec.captured) ChessSound.playCapture();
+        else ChessSound.playMove();
+        handlePuzzleMovePlayed(rec, uci);
+        return;
+      }
+
       // Play appropriate sound
       const status = state.engine.getGameStatus();
       if (status.isOver) {
@@ -3007,6 +3598,7 @@
   }
 
   function maybeTriggerAI() {
+    if (isPuzzleActive()) return;
     if (state.mode !== 'ai' && state.mode !== 'teach') return;
     const status = state.engine.getGameStatus();
     if (status.isOver) return;
@@ -3022,6 +3614,8 @@
     const minDelay = activeElo <= 1100 ? 350 : 380;
     const startedAt = Date.now();
     const snapshot = state.engine.clone();
+    const snapFen = snapshot.toFEN();
+    const snapTurn = snapshot.turn;
 
     const applyChosenMove = (best) => {
       if (token !== state.aiRequestToken) return;
@@ -3049,6 +3643,9 @@
           if (!res || !res.move) {
             runFallback();
             return;
+          }
+          if (res.scoreType) {
+            updateEvalBarFromStockfish(snapTurn, res.scoreType, res.scoreValue, snapFen);
           }
           // Reconcile human's just-played move badge with Stockfish 19's real score when cached
           try {
@@ -3107,7 +3704,12 @@
   function selectSquare(row, col) {
     state.selected = { row, col };
     state.legalTargets = state.engine.getLegalMovesForSquare(row, col);
-    if (state.mode === 'teach' && typeof ChessCoach !== 'undefined' && ChessCoach.classifyTargetsForSquare) {
+    if (
+      state.mode === 'teach' &&
+      !isPuzzleActive() &&
+      typeof ChessCoach !== 'undefined' &&
+      ChessCoach.classifyTargetsForSquare
+    ) {
       state.teachSafetyMap = ChessCoach.classifyTargetsForSquare(state.engine, state.legalTargets);
     } else {
       state.teachSafetyMap = null;
@@ -3473,10 +4075,15 @@
   }
 
   async function handleHint() {
+    if (isPuzzleActive()) {
+      showPuzzleHint();
+      return;
+    }
     if (!isHumanTurn()) return;
     const startPly = state.engine.history.length;
     const startTurn = state.engine.turn;
     const snapshot = state.engine.clone();
+    const snapFen = snapshot.toFEN();
 
     let best = null;
     let sfCandidates = null;
@@ -3488,6 +4095,9 @@
         if (sfRes && sfRes.bestMove) {
           best = sfRes.bestMove;
           sfCandidates = sfRes.candidates || null;
+          if (sfCandidates && sfCandidates[0]) {
+            updateEvalBarFromStockfish(startTurn, sfCandidates[0].scoreType, sfCandidates[0].scoreValue, snapFen);
+          }
         }
       } catch (_) {}
       if (state.engine.history.length !== startPly || state.engine.turn !== startTurn || !isHumanTurn()) {
@@ -3547,7 +4157,7 @@
           .filter(Boolean);
       }
 
-      requestOpenAICoach('hint', ctx, '', 6500).then((res) => {
+      requestOpenAICoach('hint', ctx, '', 10000).then((res) => {
         if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
         state.coachAiThinking = false;
         if (res.ok && res.reply) {
@@ -5265,6 +5875,9 @@
             lanDisconnect();
             dom.lanModal.classList.add('hidden');
           }
+          if (state.puzzle.active && nextMode !== 'teach') {
+            exitPuzzleMode(true);
+          }
           state.mode = nextMode;
           if (nextMode === 'teach') {
             // 教学对战默认孩子执白先走，且自动唤醒 3D 公主助教带教
@@ -5505,6 +6118,76 @@
         dom.aiKeyInput.type = dom.aiKeyInput.type === 'password' ? 'text' : 'password';
       });
     }
+    if (dom.btnAiModelPicker) {
+      dom.btnAiModelPicker.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleAiModelPopover();
+      });
+    }
+    if (dom.aiModelPopover) {
+      dom.aiModelPopover.addEventListener('click', (e) => {
+        const opt = e.target.closest('.ai-model-option');
+        if (!opt || !opt.dataset.modelValue) return;
+        const val = opt.dataset.modelValue;
+        syncAiModelPickerUI(val);
+        closeAiModelPopover();
+        if (val === '__custom__' && dom.aiModelCustomInput) {
+          dom.aiModelCustomInput.focus();
+        }
+      });
+    }
+    if (dom.aiModelCustomInput) {
+      dom.aiModelCustomInput.addEventListener('input', () => {
+        if (state.aiModelDraft === '__custom__' && dom.aiModelTriggerId) {
+          dom.aiModelTriggerId.textContent = dom.aiModelCustomInput.value.trim() || 'custom';
+        }
+      });
+    }
+    document.addEventListener('click', (e) => {
+      if (
+        dom.aiModelPopover &&
+        !dom.aiModelPopover.classList.contains('hidden') &&
+        dom.aiModelPickerWrap &&
+        !dom.aiModelPickerWrap.contains(e.target)
+      ) {
+        closeAiModelPopover();
+      }
+    });
+
+    // Teaching Mode tabs & Step-by-Step Puzzle controls
+    if (dom.btnTeachFree) {
+      dom.btnTeachFree.addEventListener('click', () => {
+        if (!isPuzzleActive()) return;
+        exitPuzzleMode(false);
+      });
+    }
+    if (dom.btnTeachPuzzles) {
+      dom.btnTeachPuzzles.addEventListener('click', () => {
+        if (state.mode !== 'teach' || isPuzzleActive()) return;
+        enterPuzzleMode();
+      });
+    }
+    if (dom.puzzleStageDots) {
+      dom.puzzleStageDots.addEventListener('click', (e) => {
+        const btn = e.target.closest('.puzzle-stage-btn[data-puzzle-index]');
+        if (!btn) return;
+        const idx = parseInt(btn.dataset.puzzleIndex, 10);
+        if (!Number.isNaN(idx)) loadPuzzle(idx, { speak: false });
+      });
+    }
+    if (dom.btnPuzzleHint) {
+      dom.btnPuzzleHint.addEventListener('click', showPuzzleHint);
+    }
+    if (dom.btnPuzzleRetry) {
+      dom.btnPuzzleRetry.addEventListener('click', () => {
+        if (isPuzzleActive()) loadPuzzle(state.puzzle.index, { speak: false });
+      });
+    }
+    if (dom.btnPuzzleNext) {
+      dom.btnPuzzleNext.addEventListener('click', () => {
+        if (isPuzzleActive()) loadPuzzle(state.puzzle.index + 1, { speak: false });
+      });
+    }
     if (dom.btnAiTest) {
       dom.btnAiTest.addEventListener('click', handleTestAiConnection);
     }
@@ -5584,6 +6267,10 @@
     });
 
     dom.btnRestart.addEventListener('click', () => {
+      if (isPuzzleActive()) {
+        loadPuzzle(state.puzzle.index, { speak: false });
+        return;
+      }
       if (state.mode === 'lan' && state.lan.phase === 'connected') {
         if (!lanIsReady()) return;
         if (state.engine.history.length === 0) {
@@ -5730,7 +6417,8 @@
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
 
       if (e.key === 'Escape') {
-        if (hasOpenTopPopover()) closeAllTopPopovers();
+        if (dom.aiModelPopover && !dom.aiModelPopover.classList.contains('hidden')) closeAiModelPopover();
+        else if (hasOpenTopPopover()) closeAllTopPopovers();
         else if (!dom.confirmModal.classList.contains('hidden')) closeConfirmModal();
         else if (dom.aiSettingsModal && !dom.aiSettingsModal.classList.contains('hidden')) closeAiSettingsModal();
         else if (!dom.lanModal.classList.contains('hidden')) dom.lanModal.classList.add('hidden');
@@ -5781,8 +6469,28 @@
     state.coachCustomReply = null;
     state.coachChatHistory = [];
     state.lang = ChessI18n.setLang(lang);
+    if (isPuzzleActive()) {
+      const puz = getCurrentPuzzle();
+      if (puz) {
+        if (state.puzzle.hintText) {
+          state.puzzle.hintText = t('puzzleHintPrefix', { text: ChessPuzzles.getPuzzleText(puz, 'hint', state.lang) });
+        }
+        const titleText = ChessPuzzles.getPuzzleText(puz, 'title', state.lang);
+        state.coachCustomReply = {
+          text: state.puzzle.feedbackKey
+            ? t(state.puzzle.feedbackKey)
+            : state.puzzle.hintText || ChessPuzzles.getPuzzleText(puz, 'goal', state.lang),
+          tier: state.puzzle.status === 'solved' ? 'brilliant' : 'good',
+          badgeText: t('puzzleStageLabel', { n: state.puzzle.index + 1, title: titleText }),
+          interrupt: false,
+        };
+      }
+    }
     populateGuideModal();
     renderAll();
+    if (dom.aiSettingsModal && !dom.aiSettingsModal.classList.contains('hidden')) {
+      syncAiModelPickerUI(state.aiModelDraft);
+    }
     if (!dom.lanModal.classList.contains('hidden')) renderLanModal();
     if (!dom.gameoverModal.classList.contains('hidden')) showGameOverModal();
     if (!dom.promoModal.classList.contains('hidden') && state.pendingPromotion) {
@@ -5796,6 +6504,7 @@
   function init() {
     loadPrefs();
     loadLocalAiConfig();
+    loadPuzzleProgress();
     if (dom.coach3dStage && typeof ChessCoach3D !== 'undefined') {
       coach3D = new ChessCoach3D.Coach3D(dom.coach3dStage, {
         persona: state.coachPersona,

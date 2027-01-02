@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="css/style.css?v=20270102h">
+  <link rel="stylesheet" href="css/style.css?v=20270102i">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -373,11 +373,19 @@
           </div>
         </div>
 
-        <!-- 棋盘外框 -->
-        <div class="board-frame">
-          <div id="board-grid" class="board-grid" role="grid" data-i18n-aria="boardGridAria" aria-label="8乘8国际象棋棋盘"></div>
-          <svg id="board-arrows-layer" class="board-arrows-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
-          <div id="anim-layer" class="anim-layer" aria-hidden="true"></div>
+        <!-- 实时局势胜率条 + 棋盘外框 -->
+        <div class="board-with-eval">
+          <div id="eval-bar" class="eval-bar" role="meter" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" data-i18n-aria="evalBarAria" aria-label="实时局势胜率条">
+            <div id="eval-bar-fill" class="eval-bar-fill"></div>
+            <div class="eval-bar-midline" aria-hidden="true"></div>
+            <span id="eval-bar-label-top" class="eval-bar-label eval-label-top"></span>
+            <span id="eval-bar-label-bottom" class="eval-bar-label eval-label-bottom is-dark-text">0.0</span>
+          </div>
+          <div class="board-frame">
+            <div id="board-grid" class="board-grid" role="grid" data-i18n-aria="boardGridAria" aria-label="8乘8国际象棋棋盘"></div>
+            <svg id="board-arrows-layer" class="board-arrows-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
+            <div id="anim-layer" class="anim-layer" aria-hidden="true"></div>
+          </div>
         </div>
 
         <!-- 下方棋手信息条 -->
@@ -401,13 +409,48 @@
 
       <!-- 右侧：实时教学雷达 / 联机状态与 3D 虚拟助教 -->
       <aside class="side-panel right-panel">
-        <!-- 教学对战图例与预警状态（仅教学对战模式显示） -->
+        <!-- 教学对战面板：自由陪练雷达 + 分步教学小关卡（仅教学对战模式显示） -->
         <div id="teach-options" class="panel-card teach-options hidden">
-          <div class="teach-legend">
-            <span class="teach-chip teach-chip-good"><span class="teach-dot-good" aria-hidden="true">★</span><span data-i18n="teachLegendGood">好走法</span></span>
-            <span class="teach-chip teach-chip-danger"><span aria-hidden="true">⚠️</span><span data-i18n="teachLegendDanger">危险会被吃</span></span>
+          <div class="teach-mode-tabs" role="tablist">
+            <button type="button" id="btn-teach-free" class="teach-tab-btn active" role="tab" aria-selected="true">
+              <span aria-hidden="true">🎓</span>
+              <span data-i18n="teachTabFree">自由陪练</span>
+            </button>
+            <button type="button" id="btn-teach-puzzles" class="teach-tab-btn" role="tab" aria-selected="false">
+              <span aria-hidden="true">🧩</span>
+              <span data-i18n="teachTabPuzzles">趣味闯关</span>
+              <span id="teach-puzzle-tab-count" class="teach-tab-badge">0/12</span>
+            </button>
           </div>
-          <p id="teach-status-line" class="teach-status-line" data-i18n="teachTipIdle">点选任意己方棋子，棋盘会自动标出绿格好走法与红格危险预警 ⚠️</p>
+
+          <div id="teach-radar-view" class="teach-radar-view">
+            <div class="teach-legend">
+              <span class="teach-chip teach-chip-good"><span class="teach-dot-good" aria-hidden="true">★</span><span data-i18n="teachLegendGood">好走法</span></span>
+              <span class="teach-chip teach-chip-danger"><span aria-hidden="true">⚠️</span><span data-i18n="teachLegendDanger">危险会被吃</span></span>
+            </div>
+            <p id="teach-status-line" class="teach-status-line" data-i18n="teachTipIdle">点选任意己方棋子，棋盘会自动标出绿格好走法与红格危险预警 ⚠️</p>
+          </div>
+
+          <div id="teach-puzzle-view" class="teach-puzzle-view hidden">
+            <div class="puzzle-head-row">
+              <span id="puzzle-chapter-badge" class="puzzle-chapter-badge">一步绝杀</span>
+              <strong id="puzzle-title" class="puzzle-title">1. 皇后贴脸绝杀</strong>
+              <span id="puzzle-progress-pill" class="puzzle-progress-pill">⭐ 0/12</span>
+            </div>
+            <div id="puzzle-stage-dots" class="puzzle-stage-dots" role="group"></div>
+            <p id="puzzle-goal-line" class="puzzle-goal-line"></p>
+            <div class="puzzle-actions">
+              <button type="button" id="btn-puzzle-hint" class="puzzle-action-btn puzzle-btn-hint">
+                <span aria-hidden="true">💡</span><span data-i18n="btnPuzzleHint">提示</span>
+              </button>
+              <button type="button" id="btn-puzzle-retry" class="puzzle-action-btn">
+                <span aria-hidden="true">↻</span><span data-i18n="btnPuzzleRetry">重试</span>
+              </button>
+              <button type="button" id="btn-puzzle-next" class="puzzle-action-btn puzzle-btn-next">
+                <span data-i18n="btnPuzzleNext">下一关</span><span aria-hidden="true">➔</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- 局域网联机状态（仅联机对战模式显示） -->
@@ -764,14 +807,87 @@
         </div>
 
         <div class="ai-field">
-          <label class="ai-field-label" for="ai-model-input" data-i18n="aiModelLabel">模型名称（可选）</label>
-          <input type="text" id="ai-model-input" class="text-input ai-input" list="ai-model-presets" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
-          <datalist id="ai-model-presets">
-            <option value="gpt-4o-mini"></option>
-            <option value="gpt-4.1-mini"></option>
-            <option value="gpt-4o"></option>
-            <option value="deepseek-chat"></option>
-          </datalist>
+          <label class="ai-field-label" id="ai-model-field-label" data-i18n="aiModelLabel">AI 助教模型</label>
+          <div class="ai-model-picker" id="ai-model-picker-wrap">
+            <button type="button" id="btn-ai-model-picker" class="ai-model-trigger" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="ai-model-field-label ai-model-trigger-name">
+              <span id="ai-model-trigger-ico" class="ai-model-ico" aria-hidden="true">💨</span>
+              <span class="ai-model-trigger-main">
+                <strong id="ai-model-trigger-name">GPT-6 Luna</strong>
+                <span id="ai-model-trigger-id" class="ai-model-trigger-id">gpt-6-luna</span>
+              </span>
+              <span id="ai-model-trigger-badge" class="ai-model-badge badge-ultra" data-i18n="aiModelTagUltra">极速省钱</span>
+              <svg class="ai-model-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="ai-model-popover" class="ai-model-popover hidden" role="listbox" data-i18n-aria="aiModelSelectAria" aria-label="选择 AI 模型">
+              <button type="button" class="ai-model-option" role="option" aria-selected="false" data-model-value="gpt-6.3-astra">
+                <span class="ai-model-ico" aria-hidden="true">👑</span>
+                <span class="ai-model-opt-body">
+                  <span class="ai-model-opt-top">
+                    <strong>GPT-6.3 Astra</strong>
+                    <span class="ai-model-badge badge-flagship" data-i18n="aiModelTagFlagship">最强旗舰</span>
+                  </span>
+                  <span class="ai-model-opt-desc" data-i18n="aiModelDescAstra">最新旗舰推理模型，战术洞察与讲解深度最强</span>
+                </span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" class="ai-model-option" role="option" aria-selected="false" data-model-value="gpt-6.2-sol">
+                <span class="ai-model-ico" aria-hidden="true">⚡</span>
+                <span class="ai-model-opt-body">
+                  <span class="ai-model-opt-top">
+                    <strong>GPT-6.2 Sol</strong>
+                    <span class="ai-model-badge badge-balanced" data-i18n="aiModelTagBalanced">均衡主力</span>
+                  </span>
+                  <span class="ai-model-opt-desc" data-i18n="aiModelDescSol">棋力理解与响应速度兼得，日常复盘主力</span>
+                </span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" class="ai-model-option" role="option" aria-selected="false" data-model-value="gpt-6.1-terra">
+                <span class="ai-model-ico" aria-hidden="true">🚀</span>
+                <span class="ai-model-opt-body">
+                  <span class="ai-model-opt-top">
+                    <strong>GPT-6.1 Terra</strong>
+                    <span class="ai-model-badge badge-fast" data-i18n="aiModelTagFast">流畅自然</span>
+                  </span>
+                  <span class="ai-model-opt-desc" data-i18n="aiModelDescTerra">讲解流畅自然、延迟低，适合亲子实时问答</span>
+                </span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" class="ai-model-option active" role="option" aria-selected="true" data-model-value="gpt-6-luna">
+                <span class="ai-model-ico" aria-hidden="true">💨</span>
+                <span class="ai-model-opt-body">
+                  <span class="ai-model-opt-top">
+                    <strong>GPT-6 Luna</strong>
+                    <span class="ai-model-badge badge-ultra" data-i18n="aiModelTagUltra">极速省钱</span>
+                  </span>
+                  <span class="ai-model-opt-desc" data-i18n="aiModelDescLuna">默认推荐：超快秒回、费用极低，适合每步点评</span>
+                </span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" class="ai-model-option" role="option" aria-selected="false" data-model-value="gpt-5.4">
+                <span class="ai-model-ico" aria-hidden="true">🔷</span>
+                <span class="ai-model-opt-body">
+                  <span class="ai-model-opt-top">
+                    <strong>GPT-5.4</strong>
+                    <span class="ai-model-badge badge-compat" data-i18n="aiModelTagCompat">经典兼容</span>
+                  </span>
+                  <span class="ai-model-opt-desc" data-i18n="aiModelDescGpt54">上一代成熟模型，适合尚未开通 GPT-6 的中转站</span>
+                </span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" class="ai-model-option" role="option" aria-selected="false" data-model-value="__custom__">
+                <span class="ai-model-ico" aria-hidden="true">✏️</span>
+                <span class="ai-model-opt-body">
+                  <span class="ai-model-opt-top">
+                    <strong data-i18n="aiModelCustomLabel">自定义模型 ID</strong>
+                    <span class="ai-model-badge badge-custom" data-i18n="aiModelTagCustom">自定义</span>
+                  </span>
+                  <span class="ai-model-opt-desc" data-i18n="aiModelCustomDesc">自由填写任意 OpenAI 兼容模型（如 deepseek-chat 等）</span>
+                </span>
+                <svg class="menu-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+          <input type="text" id="ai-model-custom-input" class="text-input ai-input ai-model-custom-input hidden" data-i18n-placeholder="aiModelCustomPlaceholder" placeholder="输入自定义模型 ID，例如 deepseek-chat" autocomplete="off" spellcheck="false">
         </div>
 
         <div class="ai-field">
@@ -813,15 +929,16 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270102g"></script>
+  <script src="js/i18n.js?v=20270102i"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
   <script src="js/engine.js?v=20270101l"></script>
   <script src="js/ai.js?v=20270102c"></script>
   <script src="js/stockfish_adapter.js?v=20270102g"></script>
   <script src="js/coach.js?v=20270102g"></script>
+  <script src="js/puzzles.js?v=20270102i"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270102g"></script>
+  <script src="js/app.js?v=20270102i"></script>
 </body>
 </html>
