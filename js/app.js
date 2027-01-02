@@ -6826,9 +6826,9 @@
 
     if (gameObj.note || gameObj.title) {
       state.coachCustomReply = {
-        text: gameObj.note || gameObj.title,
+        text: gameObj.note ? `${gameObj.title ? gameObj.title + '：' : ''}${gameObj.note}` : gameObj.title,
         tier: 'good',
-        badgeText: gameObj.title ? gameObj.title.slice(0, 18) : '',
+        badgeText: `📖 ${t('pgnShortLibrary')}`,
         interrupt: false,
       };
     }

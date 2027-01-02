@@ -3461,7 +3461,7 @@ body.hide-zh-labels .piece-zh-tag {
 }
 
 .move-history {
-  height: clamp(144px, calc(100vh - clamp(588px, 28.2vw, 720px)), 560px);
+  height: clamp(132px, calc(100vh - clamp(626px, 30.2vw, 756px)), 520px);
   overflow-y: auto;
   scroll-behavior: smooth;
   overscroll-behavior: contain;
