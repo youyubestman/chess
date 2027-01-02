@@ -3641,6 +3641,10 @@ body.hide-zh-labels .piece-zh-tag {
   z-index: 1000;
 }
 
+#confirm-modal {
+  z-index: 1200;
+}
+
 .modal-box {
   background: var(--surface);
   border-radius: 20px;
