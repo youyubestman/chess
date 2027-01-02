@@ -301,7 +301,8 @@ By default, `/api/tts` uses Microsoft's free Edge Neural TTS voices via `msedge-
 
 | Variable | Required | Description |
 | :--- | :---: | :--- |
-| `OPENAI_API_KEY` | Optional | Enables the **OpenAI Smart Chess Coach** (`/api/coach`) for engine-grounded move critiques, Hint tactical explanations, and interactive Q&A. Users can also configure their own key locally in the browser via the **⚙️** button inside the Coach card (BYOK, stored only in `localStorage`). |
+| `OPENAI_API_KEY` | Optional | Enables the **OpenAI Smart Chess Coach** (`/api/coach`) & **Voice Input** (`/api/stt`). Users can also configure their own OpenAI or DeepSeek key locally in the browser via the **🔑 AI Key** button in the top bar (BYOK, stored only in `localStorage` / `sessionStorage`). |
+| `DEEPSEEK_API_KEY` | Optional | Enables native **DeepSeek Smart Chess Coach** (`deepseek-flash`, `deepseek-v4-pro`, `deepseek-chat`, `deepseek-reasoner` via `https://api.deepseek.com`, with `prompt_cache_hit_tokens` billing). Optional overrides: `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, `AI_PROVIDER=deepseek`. |
 | `OPENAI_MODEL` | Optional | OpenAI model ID for `/api/coach` (default: `gpt-4o-mini`; supports `gpt-4.1-mini`, `gpt-4o`, etc.). |
 | `OPENAI_BASE_URL` | Optional | Custom OpenAI-compatible API base URL (default: `https://api.openai.com/v1`). |
 | `AZURE_SPEECH_KEY` | Optional | Azure Speech subscription key. When paired with `AZURE_SPEECH_REGION`, `/api/tts` switches automatically to the official Azure Speech REST API. |

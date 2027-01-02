@@ -3,12 +3,34 @@ import { checkBurstLimit, enforceSameOrigin, isSafeHttpsBaseUrl } from './_secur
 
 export const maxDuration = 25;
 
-const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
-const DEFAULT_MODEL = 'gpt-6-luna';
+const PROVIDER_DEFAULTS = {
+  openai: {
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-6-luna',
+  },
+  deepseek: {
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-flash',
+  },
+};
 
-function isReasoningFamilyModel(model) {
+function normalizeProvider(raw, modelHint, baseUrlHint) {
+  const p = String(raw || '').trim().toLowerCase();
+  if (p === 'deepseek' || p === 'openai') return p;
+  if (/deepseek/i.test(String(modelHint || '')) || /deepseek\.com/i.test(String(baseUrlHint || ''))) {
+    return 'deepseek';
+  }
+  return 'openai';
+}
+
+function isOpenAIReasoningModel(model) {
   const m = String(model || '').trim().toLowerCase();
   return /^(gpt-6|gpt-5|o1|o3|o4)/.test(m);
+}
+
+function isDeepSeekReasoningModel(model) {
+  const m = String(model || '').trim().toLowerCase();
+  return /(deepseek-reasoner|deepseek-v4-pro|deepseek-r1)/.test(m);
 }
 
 const LANG_NAME = {
@@ -24,20 +46,41 @@ const VALID_MODES = new Set(['move', 'hint', 'ask', 'test']);
 const VALID_LANGS = new Set(Object.keys(LANG_NAME));
 
 function getServerConfig() {
-  const apiKey = (process.env.OPENAI_API_KEY || '').trim();
-  const baseUrl = (process.env.OPENAI_BASE_URL || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
-  const model = (process.env.OPENAI_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-  return { apiKey, baseUrl, model, enabled: Boolean(apiKey) };
+  const prefProvider = String(process.env.AI_PROVIDER || '').trim().toLowerCase();
+  const openaiKey = (process.env.OPENAI_API_KEY || '').trim();
+  const deepseekKey = (process.env.DEEPSEEK_API_KEY || '').trim();
+
+  const useDeepSeek = Boolean(deepseekKey) && (prefProvider === 'deepseek' || !openaiKey);
+  if (useDeepSeek) {
+    const baseUrl = (process.env.DEEPSEEK_BASE_URL || PROVIDER_DEFAULTS.deepseek.baseUrl)
+      .trim()
+      .replace(/\/+$/, '');
+    const model =
+      (process.env.DEEPSEEK_MODEL || PROVIDER_DEFAULTS.deepseek.model).trim() ||
+      PROVIDER_DEFAULTS.deepseek.model;
+    return { provider: 'deepseek', apiKey: deepseekKey, baseUrl, model, enabled: true };
+  }
+
+  const baseUrl = (process.env.OPENAI_BASE_URL || PROVIDER_DEFAULTS.openai.baseUrl)
+    .trim()
+    .replace(/\/+$/, '');
+  const model =
+    (process.env.OPENAI_MODEL || PROVIDER_DEFAULTS.openai.model).trim() ||
+    PROVIDER_DEFAULTS.openai.model;
+  return { provider: 'openai', apiKey: openaiKey, baseUrl, model, enabled: Boolean(openaiKey) };
 }
 
 function resolveRequestConfig(request) {
   const serverCfg = getServerConfig();
+  const clientProviderRaw = (request.headers.get('x-ai-provider') || '').trim().toLowerCase();
   const clientKey = (request.headers.get('x-openai-api-key') || '').trim().slice(0, 256);
   const clientModelRaw = (request.headers.get('x-openai-model') || '').trim().slice(0, 80);
   const clientBaseRaw = (request.headers.get('x-openai-base-url') || '').trim().slice(0, 240);
 
   if (clientKey) {
-    let baseUrl = DEFAULT_BASE_URL;
+    const provider = normalizeProvider(clientProviderRaw, clientModelRaw, clientBaseRaw);
+    const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.openai;
+    let baseUrl = defaults.baseUrl;
     if (clientBaseRaw) {
       const safe = isSafeHttpsBaseUrl(clientBaseRaw);
       if (!safe) {
@@ -45,8 +88,9 @@ function resolveRequestConfig(request) {
       }
       baseUrl = safe;
     }
-    const model = /^[a-zA-Z0-9._:/-]{1,80}$/.test(clientModelRaw) ? clientModelRaw : DEFAULT_MODEL;
+    const model = /^[a-zA-Z0-9._:/-]{1,80}$/.test(clientModelRaw) ? clientModelRaw : defaults.model;
     return {
+      provider,
       apiKey: clientKey,
       baseUrl,
       model,
@@ -234,8 +278,9 @@ export async function GET() {
     {
       enabled: cfg.enabled,
       byokSupported: true,
+      providers: ['openai', 'deepseek'],
       model: cfg.enabled ? cfg.model : null,
-      provider: cfg.enabled ? 'openai' : null,
+      provider: cfg.enabled ? cfg.provider : null,
     },
     {
       status: 200,
@@ -293,20 +338,27 @@ export async function POST(request) {
   const priorTurns = mode === 'ask' ? sanitizeChatHistory(body?.chatHistory) : [];
   const messages = [{ role: 'system', content: system }, ...priorTurns, { role: 'user', content: user }];
 
-  const isReasoning = isReasoningFamilyModel(cfg.model);
-  const requestBody = isReasoning
+  const isOpenAIReasoning = isOpenAIReasoningModel(cfg.model);
+  const isDeepSeekReasoning = isDeepSeekReasoningModel(cfg.model);
+  const requestBody = isOpenAIReasoning
     ? {
         model: cfg.model,
         messages,
         reasoning_effort: 'low',
         max_completion_tokens: mode === 'test' ? 180 : mode === 'ask' ? 750 : 500,
       }
-    : {
-        model: cfg.model,
-        messages,
-        temperature: mode === 'ask' ? 0.45 : 0.65,
-        max_tokens: mode === 'test' ? 45 : mode === 'ask' ? 115 : 75,
-      };
+    : isDeepSeekReasoning
+      ? {
+          model: cfg.model,
+          messages,
+          max_tokens: mode === 'test' ? 256 : mode === 'ask' ? 1200 : 800,
+        }
+      : {
+          model: cfg.model,
+          messages,
+          temperature: mode === 'ask' ? 0.45 : 0.65,
+          max_tokens: mode === 'test' ? 45 : mode === 'ask' ? 115 : 75,
+        };
 
   try {
     const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
@@ -316,13 +368,13 @@ export async function POST(request) {
         Authorization: `Bearer ${cfg.apiKey}`,
       },
       body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(18000),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
       const authFailed = resp.status === 401 || resp.status === 403;
-      const err = new Error(`OpenAI HTTP ${resp.status}: ${errText.slice(0, 160)}`);
+      const err = new Error(`${cfg.provider} HTTP ${resp.status}: ${errText.slice(0, 160)}`);
       err.code = authFailed ? 'AUTH_ERROR' : 'UPSTREAM_ERROR';
       err.httpStatus = authFailed ? 401 : 502;
       throw err;
@@ -332,7 +384,7 @@ export async function POST(request) {
     const rawContent = data?.choices?.[0]?.message?.content;
     const reply = cleanReplyText(rawContent, mode, lang);
     if (!reply) {
-      throw new Error('Empty completion from OpenAI');
+      throw new Error(`Empty completion from ${cfg.provider}`);
     }
 
     const rawUsage = data?.usage && typeof data.usage === 'object' ? data.usage : null;
@@ -354,16 +406,23 @@ export async function POST(request) {
           0,
           Math.min(
             inputTokens,
-            Math.round(Number(rawUsage.prompt_tokens_details?.cached_tokens ?? rawUsage.input_tokens_details?.cached_tokens) || 0)
+            Math.round(
+              Number(
+                rawUsage.prompt_cache_hit_tokens ??
+                  rawUsage.prompt_tokens_details?.cached_tokens ??
+                  rawUsage.input_tokens_details?.cached_tokens
+              ) || 0
+            )
           )
         )
       : 0;
     const reasoningTokens = hasApiUsage
       ? Math.max(0, Math.round(Number(rawUsage.completion_tokens_details?.reasoning_tokens) || 0))
       : 0;
-    const totalTokens = hasApiUsage && Number.isFinite(Number(rawUsage.total_tokens))
-      ? Math.max(inputTokens + outputTokens, Math.round(Number(rawUsage.total_tokens)))
-      : inputTokens + outputTokens;
+    const totalTokens =
+      hasApiUsage && Number.isFinite(Number(rawUsage.total_tokens))
+        ? Math.max(inputTokens + outputTokens, Math.round(Number(rawUsage.total_tokens)))
+        : inputTokens + outputTokens;
 
     const usage = {
       inputTokens,
@@ -375,16 +434,17 @@ export async function POST(request) {
     };
 
     const durationMs = Math.round(performance.now() - startedAt);
-    metric('coach.requests', 1, { outcome: 'success', mode, lang, source: cfg.source });
-    metric('coach.duration_ms', durationMs, { outcome: 'success', mode, lang, source: cfg.source });
-    metric('coach.tokens', usage.totalTokens, { mode, source: cfg.source, model: cfg.model });
+    metric('coach.requests', 1, { outcome: 'success', mode, lang, source: cfg.source, provider: cfg.provider });
+    metric('coach.duration_ms', durationMs, { outcome: 'success', mode, lang, source: cfg.source, provider: cfg.provider });
+    metric('coach.tokens', usage.totalTokens, { mode, source: cfg.source, provider: cfg.provider, model: cfg.model });
 
     return Response.json(
       {
         reply,
         model: cfg.model,
         responseModel: typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : cfg.model,
-        provider: cfg.source === 'byok' ? 'openai-byok' : 'openai',
+        provider: cfg.provider,
+        providerSource: cfg.source,
         usage,
       },
       {

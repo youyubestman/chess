@@ -243,6 +243,24 @@ const ChessStockfish = require('../js/stockfish_adapter.js');
   assert.equal(ChessCoach.formatUsdCost(1.486), '$1.49');
   assert.equal(ChessCoach.formatModelUnitPrice('gpt-6-luna'), '$0.10 / $0.50 / 1M');
   assert.equal(ChessCoach.formatModelUnitPrice('whisper-1'), '$0.006/min');
+
+  // DeepSeek V4.1 Flash & V4 Pro pricing + prompt_cache_hit_tokens discount
+  const dsFlash = ChessCoach.resolveModelPricing('deepseek-flash');
+  assert.equal(dsFlash.inputPer1M, 0.15);
+  assert.equal(dsFlash.cachedInputPer1M, 0.003);
+  assert.equal(dsFlash.outputPer1M, 0.6);
+  const dsPro = ChessCoach.resolveModelPricing('deepseek-v4-pro');
+  assert.equal(dsPro.inputPer1M, 0.66);
+  assert.equal(dsPro.outputPer1M, 1.98);
+  assert.equal(ChessCoach.formatModelUnitPrice('deepseek-flash'), '$0.15 / $0.60 / 1M');
+  // 1M input (500k cached @ $0.003 + 500k uncached @ $0.15) + 1M output @ $0.60 = $0.0015 + $0.075 + $0.60 = $0.6765
+  const dsCalc = ChessCoach.calculateCallCostUsd('deepseek-flash', {
+    inputTokens: 1000000,
+    cachedTokens: 500000,
+    outputTokens: 1000000,
+    totalTokens: 2000000,
+  });
+  assert.ok(Math.abs(dsCalc.costUsd - 0.6765) < 1e-6, `Expected DeepSeek Flash $0.6765, got ${dsCalc.costUsd}`);
 }
 
 console.log('PASS tests/coach.test.js (Stockfish eval, MY-perspective, pins, arrows, PGN, v2 calibrated Elo, AI USD cost)');

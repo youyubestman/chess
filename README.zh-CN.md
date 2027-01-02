@@ -289,7 +289,8 @@ vercel deploy --prod
 
 | 变量名 | 是否必填 | 说明 |
 | :--- | :---: | :--- |
-| `OPENAI_API_KEY` | 可选 | 开启 **OpenAI 智能助教**（`/api/coach`），基于本地引擎事实提供走法点评、支招讲解与棋局自由提问；也支持直接在网页助教卡片左下角点击 **⚙️** 在本地浏览器配置自己的 Key（仅存 `localStorage`）。 |
+| `OPENAI_API_KEY` | 可选 | 开启 **OpenAI 智能助教**（`/api/coach`）与语音提问（`/api/stt`）；也支持直接在顶部栏点击 **🔑 AI 密钥** 在本地浏览器一键切换配置 OpenAI 或 DeepSeek（仅存 `localStorage` / `sessionStorage`）。 |
+| `DEEPSEEK_API_KEY` | 可选 | 原生开启 **DeepSeek 智能助教**（支持 `deepseek-flash`、`deepseek-v4-pro`、`deepseek-chat`、`deepseek-reasoner`，默认直连 `https://api.deepseek.com`，自动核算 `prompt_cache_hit_tokens` 缓存折扣）。可选覆盖：`DEEPSEEK_MODEL`、`DEEPSEEK_BASE_URL`、`AI_PROVIDER=deepseek`。 |
 | `OPENAI_MODEL` | 可选 | `/api/coach` 使用的模型名（默认 `gpt-4o-mini`，支持 `gpt-4.1-mini`、`gpt-4o` 等）。 |
 | `OPENAI_BASE_URL` | 可选 | 自定义 OpenAI 兼容接口地址（默认 `https://api.openai.com/v1`）。 |
 | `AZURE_SPEECH_KEY` | 可选 | Azure 认知服务语音订阅密钥（与 Region 同时配置后自动切换至官方 REST API） |

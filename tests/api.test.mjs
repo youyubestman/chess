@@ -93,10 +93,10 @@ for (const [name, handler] of [
   // Verify GPT-6 reasoning payload (max_completion_tokens + reasoning_effort, no temperature/max_tokens)
   // vs legacy model payload (temperature + max_tokens)
   const origFetch = globalThis.fetch;
-  const capturedBodies = [];
+  const capturedCalls = [];
   let callIndex = 0;
-  globalThis.fetch = async (_url, opts) => {
-    capturedBodies.push(JSON.parse(opts.body));
+  globalThis.fetch = async (url, opts) => {
+    capturedCalls.push({ url: String(url), body: JSON.parse(opts.body) });
     const idx = callIndex++;
     const payload =
       idx === 0
@@ -110,9 +110,21 @@ for (const [name, handler] of [
               prompt_tokens_details: { cached_tokens: 120 },
             },
           }
-        : {
-            choices: [{ message: { content: '注意保护你的皇后！' } }],
-          };
+        : idx === 1
+          ? {
+              model: 'deepseek-v4-pro',
+              choices: [{ message: { reasoning_content: '分析局面...', content: '把象移到 c4 瞄准 f7 弱点！' } }],
+              usage: {
+                prompt_tokens: 600,
+                completion_tokens: 240,
+                total_tokens: 840,
+                prompt_cache_hit_tokens: 350,
+                prompt_cache_miss_tokens: 250,
+              },
+            }
+          : {
+              choices: [{ message: { content: '注意保护你的皇后！' } }],
+            };
     return new Response(JSON.stringify(payload), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -125,6 +137,7 @@ for (const [name, handler] of [
         headers: {
           'content-type': 'application/json',
           host: 'chess.iduqian.com',
+          'x-ai-provider': 'openai',
           'x-openai-api-key': 'sk-test',
           'x-openai-model': 'gpt-6.3-astra',
         },
@@ -133,6 +146,7 @@ for (const [name, handler] of [
     );
     assert.equal(r6.status, 200);
     const j6 = await r6.json();
+    assert.equal(j6.provider, 'openai');
     assert.equal(j6.model, 'gpt-6.3-astra');
     assert.equal(j6.responseModel, 'gpt-6.3-astra-2026-12');
     assert.deepEqual(j6.usage, {
@@ -143,19 +157,48 @@ for (const [name, handler] of [
       totalTokens: 488,
       estimated: false,
     });
-    assert.equal(capturedBodies[0].model, 'gpt-6.3-astra');
-    assert.equal(capturedBodies[0].reasoning_effort, 'low');
-    assert.ok(capturedBodies[0].max_completion_tokens >= 500);
-    assert.equal(capturedBodies[0].temperature, undefined);
-    assert.equal(capturedBodies[0].max_tokens, undefined);
+    assert.equal(capturedCalls[0].url, 'https://api.openai.com/v1/chat/completions');
+    assert.equal(capturedCalls[0].body.model, 'gpt-6.3-astra');
+    assert.equal(capturedCalls[0].body.reasoning_effort, 'low');
+    assert.ok(capturedCalls[0].body.max_completion_tokens >= 500);
+    assert.equal(capturedCalls[0].body.temperature, undefined);
+    assert.equal(capturedCalls[0].body.max_tokens, undefined);
 
+    // DeepSeek native provider routing + reasoning payload + prompt_cache_hit_tokens
+    const rDs = await coach.POST(
+      new Request('https://chess.iduqian.com/api/coach', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'chess.iduqian.com',
+          'x-ai-provider': 'deepseek',
+          'x-openai-api-key': 'sk-ds-test',
+          'x-openai-model': 'deepseek-v4-pro',
+        },
+        body: JSON.stringify({ mode: 'ask', lang: 'zh', question: '下一步怎么进攻？' }),
+      })
+    );
+    assert.equal(rDs.status, 200);
+    const jDs = await rDs.json();
+    assert.equal(jDs.provider, 'deepseek');
+    assert.equal(jDs.model, 'deepseek-v4-pro');
+    assert.equal(jDs.usage.cachedTokens, 350);
+    assert.equal(jDs.usage.totalTokens, 840);
+    assert.equal(jDs.usage.estimated, false);
+    assert.equal(capturedCalls[1].url, 'https://api.deepseek.com/chat/completions');
+    assert.equal(capturedCalls[1].body.reasoning_effort, undefined);
+    assert.equal(capturedCalls[1].body.temperature, undefined);
+    assert.ok(capturedCalls[1].body.max_tokens >= 800);
+
+    // DeepSeek standard chat model with omitted usage -> estimated fallback
     const rLegacy = await coach.POST(
       new Request('https://chess.iduqian.com/api/coach', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           host: 'chess.iduqian.com',
-          'x-openai-api-key': 'sk-test',
+          'x-ai-provider': 'deepseek',
+          'x-openai-api-key': 'sk-ds-test',
           'x-openai-model': 'deepseek-chat',
         },
         body: JSON.stringify({ mode: 'ask', lang: 'zh', question: '哪里有危险？' }),
@@ -163,13 +206,15 @@ for (const [name, handler] of [
     );
     assert.equal(rLegacy.status, 200);
     const jLegacy = await rLegacy.json();
+    assert.equal(jLegacy.provider, 'deepseek');
     assert.equal(jLegacy.usage.estimated, true);
     assert.ok(jLegacy.usage.inputTokens > 0 && jLegacy.usage.outputTokens > 0);
     assert.equal(jLegacy.usage.totalTokens, jLegacy.usage.inputTokens + jLegacy.usage.outputTokens);
-    assert.equal(capturedBodies[1].model, 'deepseek-chat');
-    assert.ok(capturedBodies[1].max_tokens > 0);
-    assert.ok(typeof capturedBodies[1].temperature === 'number');
-    assert.equal(capturedBodies[1].max_completion_tokens, undefined);
+    assert.equal(capturedCalls[2].url, 'https://api.deepseek.com/chat/completions');
+    assert.equal(capturedCalls[2].body.model, 'deepseek-chat');
+    assert.ok(capturedCalls[2].body.max_tokens > 0);
+    assert.ok(typeof capturedCalls[2].body.temperature === 'number');
+    assert.equal(capturedCalls[2].body.max_completion_tokens, undefined);
   } finally {
     globalThis.fetch = origFetch;
   }

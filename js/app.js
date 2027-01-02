@@ -7,13 +7,34 @@
   const STORAGE_PUZZLES_KEY = 'family_chess_puzzles_v1';
   const STORAGE_PGN_RECORDS_KEY = 'family_chess_pgn_records_v1';
   const STORAGE_LAN_SESSION_KEY = 'family_chess_lan_session_v1';
+  const DEFAULT_AI_PROVIDER = 'openai';
   const DEFAULT_AI_MODEL = 'gpt-6-luna';
+  const AI_PROVIDERS = {
+    openai: {
+      id: 'openai',
+      name: 'OpenAI',
+      ico: '🤖',
+      defaultModel: 'gpt-6-luna',
+      defaultBaseUrl: 'https://api.openai.com/v1',
+    },
+    deepseek: {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      ico: '🐋',
+      defaultModel: 'deepseek-flash',
+      defaultBaseUrl: 'https://api.deepseek.com',
+    },
+  };
   const AI_MODEL_CATALOG = [
-    { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', ico: '👑', tagKey: 'aiModelTagFlagship', badgeClass: 'badge-flagship' },
-    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', ico: '⚡', tagKey: 'aiModelTagBalanced', badgeClass: 'badge-balanced' },
-    { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', ico: '🚀', tagKey: 'aiModelTagFast', badgeClass: 'badge-fast' },
-    { id: 'gpt-6-luna', name: 'GPT-6 Luna', ico: '💨', tagKey: 'aiModelTagUltra', badgeClass: 'badge-ultra' },
-    { id: 'gpt-5.4', name: 'GPT-5.4', ico: '🔷', tagKey: 'aiModelTagCompat', badgeClass: 'badge-compat' },
+    { id: 'gpt-6.3-astra', provider: 'openai', name: 'GPT-6.3 Astra', ico: '👑', tagKey: 'aiModelTagFlagship', badgeClass: 'badge-flagship' },
+    { id: 'gpt-6.2-sol', provider: 'openai', name: 'GPT-6.2 Sol', ico: '⚡', tagKey: 'aiModelTagBalanced', badgeClass: 'badge-balanced' },
+    { id: 'gpt-6.1-terra', provider: 'openai', name: 'GPT-6.1 Terra', ico: '🚀', tagKey: 'aiModelTagFast', badgeClass: 'badge-fast' },
+    { id: 'gpt-6-luna', provider: 'openai', name: 'GPT-6 Luna', ico: '💨', tagKey: 'aiModelTagUltra', badgeClass: 'badge-ultra' },
+    { id: 'gpt-5.4', provider: 'openai', name: 'GPT-5.4', ico: '🔷', tagKey: 'aiModelTagCompat', badgeClass: 'badge-compat' },
+    { id: 'deepseek-flash', provider: 'deepseek', name: 'DeepSeek Flash', ico: '🐋', tagKey: 'aiModelTagUltra', badgeClass: 'badge-ultra' },
+    { id: 'deepseek-v4-pro', provider: 'deepseek', name: 'DeepSeek V4 Pro', ico: '🧠', tagKey: 'aiModelTagFlagship', badgeClass: 'badge-flagship' },
+    { id: 'deepseek-chat', provider: 'deepseek', name: 'DeepSeek Chat', ico: '💬', tagKey: 'aiModelTagCompat', badgeClass: 'badge-compat' },
+    { id: 'deepseek-reasoner', provider: 'deepseek', name: 'DeepSeek Reasoner', ico: '🔮', tagKey: 'aiModelTagBalanced', badgeClass: 'badge-balanced' },
   ];
   const LAN_SESSION_TTL_MS = 30 * 60 * 1000;
   const MAX_RECONNECT_ATTEMPTS = 12;
@@ -102,9 +123,17 @@
     coachAiStatus: 'unknown', // 'unknown' | 'enabled' | 'disabled'
     coachAiServerEnabled: false,
     coachAiServerModel: '',
-    coachAiLocal: { apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' },
+    coachAiServerProvider: 'openai',
+    coachAiProvider: DEFAULT_AI_PROVIDER,
+    coachAiProviders: {
+      openai: { apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' },
+      deepseek: { apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' },
+    },
+    coachAiLocal: { provider: DEFAULT_AI_PROVIDER, apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' },
     coachAiSessionOnly: false,
     coachAiModel: '',
+    aiProviderDraft: DEFAULT_AI_PROVIDER,
+    aiDraftsByProvider: null,
     aiModelDraft: DEFAULT_AI_MODEL,
     coachAiThinking: false,
     coachAiBackoffUntil: 0,
@@ -294,6 +323,8 @@
     coachUsageDetails: document.getElementById('coach-usage-details'),
     aiSettingsModal: document.getElementById('ai-settings-modal'),
     btnAiSettingsClose: document.getElementById('btn-ai-settings-close'),
+    aiProviderTabs: document.getElementById('ai-provider-tabs'),
+    aiKeyFieldLabel: document.getElementById('ai-key-field-label'),
     aiKeyInput: document.getElementById('ai-key-input'),
     btnAiToggleKey: document.getElementById('btn-ai-toggle-key'),
     aiModelPickerWrap: document.getElementById('ai-model-picker-wrap'),
@@ -2126,8 +2157,50 @@
     return { text: formatted.comment, tier: formatted.tier };
   }
 
+  function normalizeAiProvider(raw, modelHint, baseUrlHint) {
+    const p = String(raw || '').trim().toLowerCase();
+    if (p === 'deepseek' || p === 'openai') return p;
+    if (/deepseek/i.test(String(modelHint || '')) || /deepseek\.com/i.test(String(baseUrlHint || ''))) {
+      return 'deepseek';
+    }
+    return 'openai';
+  }
+
+  function sanitizeProviderEntry(raw) {
+    const d = raw && typeof raw === 'object' ? raw : {};
+    return {
+      apiKey: typeof d.apiKey === 'string' ? d.apiKey.trim().slice(0, 256) : '',
+      model: typeof d.model === 'string' ? d.model.trim().slice(0, 80) : '',
+      baseUrl: typeof d.baseUrl === 'string' ? d.baseUrl.trim().slice(0, 240) : '',
+      customInPrice:
+        d.customInPrice !== undefined && d.customInPrice !== null && String(d.customInPrice).trim() !== ''
+          ? String(d.customInPrice).trim().slice(0, 16)
+          : '',
+      customOutPrice:
+        d.customOutPrice !== undefined && d.customOutPrice !== null && String(d.customOutPrice).trim() !== ''
+          ? String(d.customOutPrice).trim().slice(0, 16)
+          : '',
+    };
+  }
+
+  function getProviderMeta(providerId) {
+    return AI_PROVIDERS[normalizeAiProvider(providerId)] || AI_PROVIDERS.openai;
+  }
+
+  function syncActiveLocalAiPointer() {
+    const prov = normalizeAiProvider(state.coachAiProvider);
+    state.coachAiProvider = prov;
+    const entry = sanitizeProviderEntry(state.coachAiProviders[prov]);
+    state.coachAiProviders[prov] = entry;
+    state.coachAiLocal = Object.assign({ provider: prov }, entry);
+  }
+
   function loadLocalAiConfig() {
-    state.coachAiLocal = { apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' };
+    state.coachAiProvider = DEFAULT_AI_PROVIDER;
+    state.coachAiProviders = {
+      openai: sanitizeProviderEntry({}),
+      deepseek: sanitizeProviderEntry({}),
+    };
     state.coachAiSessionOnly = false;
     try {
       let raw = null;
@@ -2142,48 +2215,37 @@
       if (raw) {
         const data = JSON.parse(raw);
         if (data && typeof data === 'object') {
-          state.coachAiLocal = {
-            apiKey: typeof data.apiKey === 'string' ? data.apiKey.trim().slice(0, 256) : '',
-            model: typeof data.model === 'string' ? data.model.trim().slice(0, 80) : '',
-            baseUrl: typeof data.baseUrl === 'string' ? data.baseUrl.trim().slice(0, 240) : '',
-            customInPrice:
-              data.customInPrice !== undefined && data.customInPrice !== null && String(data.customInPrice).trim() !== ''
-                ? String(data.customInPrice).trim().slice(0, 16)
-                : '',
-            customOutPrice:
-              data.customOutPrice !== undefined && data.customOutPrice !== null && String(data.customOutPrice).trim() !== ''
-                ? String(data.customOutPrice).trim().slice(0, 16)
-                : '',
-          };
+          if (data.providers && typeof data.providers === 'object') {
+            state.coachAiProviders.openai = sanitizeProviderEntry(data.providers.openai);
+            state.coachAiProviders.deepseek = sanitizeProviderEntry(data.providers.deepseek);
+            state.coachAiProvider = normalizeAiProvider(data.provider);
+          } else {
+            // Seamless migration from legacy single-provider config
+            const legacyProv = normalizeAiProvider(data.provider, data.model, data.baseUrl);
+            state.coachAiProviders[legacyProv] = sanitizeProviderEntry(data);
+            state.coachAiProvider = legacyProv;
+          }
           state.coachAiSessionOnly = fromSession;
         }
       }
     } catch (_) {}
+    syncActiveLocalAiPointer();
     refreshCoachAiAvailability();
   }
 
-  function saveLocalAiConfig(cfg, sessionOnly) {
-    state.coachAiLocal = {
-      apiKey: (cfg && cfg.apiKey ? String(cfg.apiKey) : '').trim().slice(0, 256),
-      model: (cfg && cfg.model ? String(cfg.model) : '').trim().slice(0, 80),
-      baseUrl: (cfg && cfg.baseUrl ? String(cfg.baseUrl) : '').trim().slice(0, 240),
-      customInPrice:
-        cfg && cfg.customInPrice !== undefined && cfg.customInPrice !== null && String(cfg.customInPrice).trim() !== ''
-          ? String(cfg.customInPrice).trim().slice(0, 16)
-          : '',
-      customOutPrice:
-        cfg && cfg.customOutPrice !== undefined && cfg.customOutPrice !== null && String(cfg.customOutPrice).trim() !== ''
-          ? String(cfg.customOutPrice).trim().slice(0, 16)
-          : '',
-    };
+  function saveLocalAiConfig(cfg, sessionOnly, allProvidersMap) {
+    const prov = normalizeAiProvider(cfg && cfg.provider ? cfg.provider : state.coachAiProvider);
+    if (allProvidersMap && typeof allProvidersMap === 'object') {
+      state.coachAiProviders.openai = sanitizeProviderEntry(allProvidersMap.openai);
+      state.coachAiProviders.deepseek = sanitizeProviderEntry(allProvidersMap.deepseek);
+    }
+    state.coachAiProviders[prov] = sanitizeProviderEntry(cfg);
+    state.coachAiProvider = prov;
+    syncActiveLocalAiPointer();
     state.coachAiSessionOnly = Boolean(sessionOnly);
-    const hasAny = Boolean(
-      state.coachAiLocal.apiKey ||
-        state.coachAiLocal.model ||
-        state.coachAiLocal.baseUrl ||
-        state.coachAiLocal.customInPrice ||
-        state.coachAiLocal.customOutPrice
-    );
+
+    const hasEntryData = (e) => Boolean(e && (e.apiKey || e.model || e.baseUrl || e.customInPrice || e.customOutPrice));
+    const hasAny = hasEntryData(state.coachAiProviders.openai) || hasEntryData(state.coachAiProviders.deepseek);
     try {
       localStorage.removeItem(STORAGE_AI_KEY);
     } catch (_) {}
@@ -2193,7 +2255,13 @@
     if (hasAny) {
       try {
         const target = state.coachAiSessionOnly ? sessionStorage : localStorage;
-        target.setItem(STORAGE_AI_KEY, JSON.stringify(state.coachAiLocal));
+        target.setItem(
+          STORAGE_AI_KEY,
+          JSON.stringify({
+            provider: state.coachAiProvider,
+            providers: state.coachAiProviders,
+          })
+        );
       } catch (_) {}
     }
     state.coachAiBackoffUntil = 0;
@@ -2201,12 +2269,14 @@
   }
 
   function refreshCoachAiAvailability() {
+    const activeProvMeta = getProviderMeta(state.coachAiProvider);
     if (state.coachAiLocal.apiKey) {
       state.coachAiStatus = 'enabled';
-      state.coachAiModel = state.coachAiLocal.model || DEFAULT_AI_MODEL;
+      state.coachAiModel = state.coachAiLocal.model || activeProvMeta.defaultModel;
     } else if (state.coachAiServerEnabled) {
       state.coachAiStatus = 'enabled';
-      state.coachAiModel = state.coachAiServerModel || DEFAULT_AI_MODEL;
+      const srvMeta = getProviderMeta(state.coachAiServerProvider);
+      state.coachAiModel = state.coachAiServerModel || srvMeta.defaultModel;
     } else {
       state.coachAiStatus = 'disabled';
       state.coachAiModel = '';
@@ -2289,9 +2359,14 @@
     dom.coachUsageWrap.classList.toggle('hidden', !showBar);
     if (!showBar) return;
 
-    const activeModel = u.primaryModel || state.coachAiModel || state.coachAiLocal.model || DEFAULT_AI_MODEL;
+    const activeModel =
+      u.primaryModel ||
+      state.coachAiModel ||
+      state.coachAiLocal.model ||
+      getProviderMeta(state.coachAiProvider).defaultModel;
+    const isDs = /deepseek/i.test(activeModel) || (!u.primaryModel && state.coachAiProvider === 'deepseek');
     if (dom.coachUsageModel) {
-      dom.coachUsageModel.textContent = `🤖 ${activeModel}`;
+      dom.coachUsageModel.textContent = `${isDs ? '🐋' : '🤖'} ${activeModel}`;
       dom.coachUsageModel.title = activeModel;
     }
     if (dom.coachUsageTokens) {
@@ -2459,10 +2534,12 @@
         const data = await resp.json().catch(() => null);
         if (data && data.enabled) {
           state.coachAiServerEnabled = true;
-          state.coachAiServerModel = data.model || DEFAULT_AI_MODEL;
+          state.coachAiServerProvider = normalizeAiProvider(data.provider, data.model);
+          state.coachAiServerModel = data.model || getProviderMeta(state.coachAiServerProvider).defaultModel;
         } else {
           state.coachAiServerEnabled = false;
           state.coachAiServerModel = '';
+          state.coachAiServerProvider = 'openai';
         }
       } else {
         state.coachAiServerEnabled = false;
@@ -2477,9 +2554,17 @@
     return /^(gpt-6|gpt-5|o1|o3|o4)/.test(String(model || '').trim().toLowerCase());
   }
 
-  function findAiModelPreset(modelId) {
+  function isDeepSeekReasoningModel(model) {
+    return /(deepseek-reasoner|deepseek-v4-pro|deepseek-r1)/.test(String(model || '').trim().toLowerCase());
+  }
+
+  function findAiModelPreset(modelId, providerFilter) {
     const id = String(modelId || '').trim();
-    return AI_MODEL_CATALOG.find((item) => item.id === id) || null;
+    return (
+      AI_MODEL_CATALOG.find(
+        (item) => item.id === id && (!providerFilter || item.provider === providerFilter)
+      ) || null
+    );
   }
 
   function closeAiModelPopover() {
@@ -2495,8 +2580,12 @@
   }
 
   function syncAiModelPickerUI(selectedValue, customText) {
+    const prov = normalizeAiProvider(state.aiProviderDraft);
+    const provMeta = getProviderMeta(prov);
     const isCustom = selectedValue === '__custom__';
-    const preset = isCustom ? null : findAiModelPreset(selectedValue) || findAiModelPreset(DEFAULT_AI_MODEL);
+    const preset = isCustom
+      ? null
+      : findAiModelPreset(selectedValue, prov) || findAiModelPreset(provMeta.defaultModel, prov);
     state.aiModelDraft = isCustom ? '__custom__' : preset.id;
 
     if (dom.aiModelTriggerIco) {
@@ -2520,7 +2609,10 @@
     }
     if (dom.aiModelPopover) {
       dom.aiModelPopover.querySelectorAll('.ai-model-option').forEach((btn) => {
-        const active = btn.dataset.modelValue === state.aiModelDraft;
+        const optProv = btn.dataset.provider || 'all';
+        const visible = optProv === 'all' || optProv === prov;
+        btn.classList.toggle('hidden', !visible);
+        const active = visible && btn.dataset.modelValue === state.aiModelDraft;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
       });
@@ -2537,12 +2629,69 @@
     updateAiPriceHintUI();
   }
 
+  function syncAiProviderTabsUI() {
+    const prov = normalizeAiProvider(state.aiProviderDraft);
+    const provMeta = getProviderMeta(prov);
+    const drafts = state.aiDraftsByProvider || state.coachAiProviders;
+    if (dom.aiProviderTabs) {
+      dom.aiProviderTabs.querySelectorAll('.ai-provider-btn[data-ai-provider]').forEach((btn) => {
+        const p = btn.dataset.aiProvider;
+        const active = p === prov;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        const hasKey = Boolean(drafts && drafts[p] && drafts[p].apiKey);
+        btn.classList.toggle('has-saved-key', hasKey);
+      });
+    }
+    if (dom.aiKeyFieldLabel) {
+      dom.aiKeyFieldLabel.textContent = prov === 'deepseek' ? t('aiKeyLabelDeepSeek') : t('aiKeyLabelOpenAI');
+    }
+    if (dom.aiBaseUrlInput) {
+      dom.aiBaseUrlInput.placeholder = provMeta.defaultBaseUrl;
+    }
+  }
+
+  function switchAiSettingsProvider(nextProvider) {
+    const next = normalizeAiProvider(nextProvider);
+    if (!state.aiDraftsByProvider) {
+      state.aiDraftsByProvider = {
+        openai: sanitizeProviderEntry(state.coachAiProviders.openai),
+        deepseek: sanitizeProviderEntry(state.coachAiProviders.deepseek),
+      };
+    }
+    // Stash current tab's draft inputs before switching
+    state.aiDraftsByProvider[state.aiProviderDraft] = sanitizeProviderEntry(readAiSettingsInputs());
+    state.aiProviderDraft = next;
+    closeAiModelPopover();
+
+    const target = state.aiDraftsByProvider[next] || sanitizeProviderEntry({});
+    const provMeta = getProviderMeta(next);
+    if (dom.aiKeyInput) {
+      dom.aiKeyInput.value = target.apiKey || '';
+      dom.aiKeyInput.type = 'password';
+    }
+    if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = target.baseUrl || '';
+    if (dom.aiCustomInPrice) dom.aiCustomInPrice.value = target.customInPrice || '';
+    if (dom.aiCustomOutPrice) dom.aiCustomOutPrice.value = target.customOutPrice || '';
+
+    syncAiProviderTabsUI();
+    const savedModel = (target.model || '').trim();
+    if (!savedModel) {
+      syncAiModelPickerUI(provMeta.defaultModel, '');
+    } else if (findAiModelPreset(savedModel, next)) {
+      syncAiModelPickerUI(savedModel, '');
+    } else {
+      syncAiModelPickerUI('__custom__', savedModel);
+    }
+  }
+
   function updateAiPriceHintUI() {
     if (!dom.aiPriceHint || typeof ChessCoach === 'undefined' || !ChessCoach.resolveModelPricing) return;
+    const provMeta = getProviderMeta(state.aiProviderDraft);
     const isCustom = state.aiModelDraft === '__custom__';
     const modelId = isCustom
       ? (dom.aiModelCustomInput ? dom.aiModelCustomInput.value.trim() : '') || 'custom'
-      : state.aiModelDraft || DEFAULT_AI_MODEL;
+      : state.aiModelDraft || provMeta.defaultModel;
     let customOverride = null;
     if (isCustom && dom.aiCustomInPrice && dom.aiCustomOutPrice) {
       const cIn = parseFloat(dom.aiCustomInPrice.value);
@@ -2556,8 +2705,10 @@
   }
 
   async function directOpenAIFallback(mode, context, question, cfg, signal, chatHistory) {
-    const baseUrl = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-    const model = cfg.model || DEFAULT_AI_MODEL;
+    const prov = normalizeAiProvider(cfg && cfg.provider, cfg && cfg.model, cfg && cfg.baseUrl);
+    const provMeta = getProviderMeta(prov);
+    const baseUrl = (cfg.baseUrl || provMeta.defaultBaseUrl).replace(/\/+$/, '');
+    const model = cfg.model || provMeta.defaultModel;
     const langNames = {
       zh: 'Simplified Chinese',
       ja: 'Japanese',
@@ -2587,12 +2738,18 @@
           reasoning_effort: 'low',
           max_completion_tokens: mode === 'test' ? 180 : mode === 'ask' ? 750 : 500,
         }
-      : {
-          model,
-          messages,
-          temperature: mode === 'ask' ? 0.45 : 0.65,
-          max_tokens: mode === 'ask' ? 115 : 75,
-        };
+      : isDeepSeekReasoningModel(model)
+        ? {
+            model,
+            messages,
+            max_tokens: mode === 'test' ? 256 : mode === 'ask' ? 1200 : 800,
+          }
+        : {
+            model,
+            messages,
+            temperature: mode === 'ask' ? 0.45 : 0.65,
+            max_tokens: mode === 'test' ? 45 : mode === 'ask' ? 115 : 75,
+          };
     const resp = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -2623,7 +2780,19 @@
       ? Math.max(0, Math.round(Number(rawU.completion_tokens ?? rawU.output_tokens) || 0))
       : Math.max(1, Math.ceil(reply.length / 2.6));
     const cachedTokens = hasApiUsage
-      ? Math.max(0, Math.min(inputTokens, Math.round(Number(rawU.prompt_tokens_details?.cached_tokens ?? rawU.input_tokens_details?.cached_tokens) || 0)))
+      ? Math.max(
+          0,
+          Math.min(
+            inputTokens,
+            Math.round(
+              Number(
+                rawU.prompt_cache_hit_tokens ??
+                  rawU.prompt_tokens_details?.cached_tokens ??
+                  rawU.input_tokens_details?.cached_tokens
+              ) || 0
+            )
+          )
+        )
       : 0;
     const totalTokens = hasApiUsage && Number.isFinite(Number(rawU.total_tokens))
       ? Math.max(inputTokens + outputTokens, Math.round(Number(rawU.total_tokens)))
@@ -2632,6 +2801,7 @@
       ok: true,
       reply,
       model,
+      provider: prov,
       usage: { inputTokens, outputTokens, cachedTokens, totalTokens, estimated: !hasApiUsage },
     };
   }
@@ -2641,6 +2811,7 @@
     const activeLocal = overrideCfg || state.coachAiLocal;
     const headers = { 'Content-Type': 'application/json' };
     if (activeLocal && activeLocal.apiKey) {
+      headers['X-AI-Provider'] = normalizeAiProvider(activeLocal.provider, activeLocal.model, activeLocal.baseUrl);
       headers['X-OpenAI-Api-Key'] = activeLocal.apiKey;
       if (activeLocal.model) headers['X-OpenAI-Model'] = activeLocal.model;
       if (activeLocal.baseUrl) headers['X-OpenAI-Base-Url'] = activeLocal.baseUrl;
@@ -2727,33 +2898,45 @@
     if (!dom.aiSettingsModal) return;
     closeAllTopPopovers();
     closeAiModelPopover();
+    state.aiProviderDraft = normalizeAiProvider(state.coachAiProvider);
+    state.aiDraftsByProvider = {
+      openai: sanitizeProviderEntry(state.coachAiProviders.openai),
+      deepseek: sanitizeProviderEntry(state.coachAiProviders.deepseek),
+    };
+    const activeEntry = state.aiDraftsByProvider[state.aiProviderDraft];
+    const provMeta = getProviderMeta(state.aiProviderDraft);
+
     if (dom.aiKeyInput) {
-      dom.aiKeyInput.value = state.coachAiLocal.apiKey || '';
+      dom.aiKeyInput.value = activeEntry.apiKey || '';
       dom.aiKeyInput.type = 'password';
     }
-    if (dom.aiCustomInPrice) dom.aiCustomInPrice.value = state.coachAiLocal.customInPrice || '';
-    if (dom.aiCustomOutPrice) dom.aiCustomOutPrice.value = state.coachAiLocal.customOutPrice || '';
-    const savedModel = (state.coachAiLocal.model || '').trim();
+    if (dom.aiCustomInPrice) dom.aiCustomInPrice.value = activeEntry.customInPrice || '';
+    if (dom.aiCustomOutPrice) dom.aiCustomOutPrice.value = activeEntry.customOutPrice || '';
+    if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = activeEntry.baseUrl || '';
+    if (dom.aiSessionOnly) dom.aiSessionOnly.checked = Boolean(state.coachAiSessionOnly);
+
+    syncAiProviderTabsUI();
+    const savedModel = (activeEntry.model || '').trim();
     if (!savedModel) {
-      syncAiModelPickerUI(DEFAULT_AI_MODEL, '');
-    } else if (findAiModelPreset(savedModel)) {
+      syncAiModelPickerUI(provMeta.defaultModel, '');
+    } else if (findAiModelPreset(savedModel, state.aiProviderDraft)) {
       syncAiModelPickerUI(savedModel, '');
     } else {
       syncAiModelPickerUI('__custom__', savedModel);
     }
-    if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = state.coachAiLocal.baseUrl || '';
-    if (dom.aiSessionOnly) dom.aiSessionOnly.checked = Boolean(state.coachAiSessionOnly);
 
     if (state.coachAiLocal.apiKey) {
+      const pMeta = getProviderMeta(state.coachAiProvider);
       setAiSettingsStatus(
         t(state.coachAiSessionOnly ? 'aiStatusSessionSaved' : 'aiStatusLocalSaved', {
-          model: state.coachAiLocal.model || DEFAULT_AI_MODEL,
+          model: `${pMeta.name} · ${state.coachAiLocal.model || pMeta.defaultModel}`,
         }),
         'ok'
       );
     } else if (state.coachAiServerEnabled) {
+      const sMeta = getProviderMeta(state.coachAiServerProvider);
       setAiSettingsStatus(
-        t('aiStatusServerActive', { model: state.coachAiServerModel || DEFAULT_AI_MODEL }),
+        t('aiStatusServerActive', { model: `${sMeta.name} · ${state.coachAiServerModel || sMeta.defaultModel}` }),
         'ok'
       );
     } else {
@@ -2769,13 +2952,16 @@
   }
 
   function readAiSettingsInputs() {
+    const prov = normalizeAiProvider(state.aiProviderDraft);
+    const provMeta = getProviderMeta(prov);
     const selectedModel =
       state.aiModelDraft === '__custom__'
         ? dom.aiModelCustomInput
           ? dom.aiModelCustomInput.value.trim()
           : ''
-        : state.aiModelDraft || DEFAULT_AI_MODEL;
+        : state.aiModelDraft || provMeta.defaultModel;
     return {
+      provider: prov,
       apiKey: dom.aiKeyInput ? dom.aiKeyInput.value.trim() : '',
       model: selectedModel,
       baseUrl: dom.aiBaseUrlInput ? dom.aiBaseUrlInput.value.trim() : '',
@@ -2798,9 +2984,10 @@
     const res = await requestOpenAICoach('test', {}, '', 15000, cfg);
     if (dom.btnAiTest) dom.btnAiTest.disabled = false;
 
+    const provMeta = getProviderMeta(cfg.provider);
     if (res.ok && res.reply) {
       setAiSettingsStatus(
-        t('aiStatusTestOk', { model: res.model || cfg.model || DEFAULT_AI_MODEL, reply: res.reply }),
+        t('aiStatusTestOk', { model: res.model || cfg.model || provMeta.defaultModel, reply: res.reply }),
         'ok'
       );
     } else if (res.code === 'AUTH_ERROR') {
@@ -2820,7 +3007,10 @@
       if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.focus();
       return;
     }
-    saveLocalAiConfig(cfg, sessionOnly);
+    const mergedProviders = state.aiDraftsByProvider
+      ? Object.assign({}, state.aiDraftsByProvider, { [cfg.provider]: sanitizeProviderEntry(cfg) })
+      : null;
+    saveLocalAiConfig(cfg, sessionOnly, mergedProviders);
     closeAiSettingsModal();
     if (cfg.apiKey) {
       showToast(t('toastAiSaved'), 'ok');
@@ -2831,13 +3021,17 @@
   }
 
   function handleClearAiSettings() {
-    saveLocalAiConfig({ apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' }, false);
+    const prov = normalizeAiProvider(state.aiProviderDraft);
+    const provMeta = getProviderMeta(prov);
+    const empty = { provider: prov, apiKey: '', model: '', baseUrl: '', customInPrice: '', customOutPrice: '' };
+    if (state.aiDraftsByProvider) state.aiDraftsByProvider[prov] = sanitizeProviderEntry({});
+    saveLocalAiConfig(empty, Boolean(dom.aiSessionOnly && dom.aiSessionOnly.checked), state.aiDraftsByProvider);
     if (dom.aiKeyInput) dom.aiKeyInput.value = '';
     if (dom.aiCustomInPrice) dom.aiCustomInPrice.value = '';
     if (dom.aiCustomOutPrice) dom.aiCustomOutPrice.value = '';
-    syncAiModelPickerUI(DEFAULT_AI_MODEL, '');
     if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = '';
-    if (dom.aiSessionOnly) dom.aiSessionOnly.checked = false;
+    syncAiProviderTabsUI();
+    syncAiModelPickerUI(provMeta.defaultModel, '');
     setAiSettingsStatus(t('aiStatusNotSet'), '');
     showToast(t('toastAiCleared'));
     renderCoachCard(false, false);
@@ -3389,7 +3583,10 @@
 
   async function transcribeCoachAudio(blob) {
     if (!canUseCoachEndpoint()) return { ok: false, code: 'OFFLINE' };
-    const localCfg = state.coachAiLocal;
+    const localCfg =
+      state.coachAiProviders && state.coachAiProviders.openai && state.coachAiProviders.openai.apiKey
+        ? state.coachAiProviders.openai
+        : state.coachAiLocal;
     const headers = {
       'Content-Type': (blob.type || 'audio/webm').split(';')[0] || 'audio/webm',
       'X-Coach-Lang': state.lang,
@@ -3709,6 +3906,16 @@
       };
       renderCoachCard(true, false);
       openAiSettingsModal();
+      return;
+    }
+
+    // DeepSeek API has no audio/transcriptions endpoint: use browser speech recognition cleanly
+    const hasOpenAiSttKey = Boolean(
+      (state.coachAiProviders && state.coachAiProviders.openai && state.coachAiProviders.openai.apiKey) ||
+        (state.coachAiServerEnabled && state.coachAiServerProvider === 'openai')
+    );
+    if (state.coachAiProvider === 'deepseek' && !hasOpenAiSttKey) {
+      startBrowserSpeechFallback();
       return;
     }
 
@@ -6926,6 +7133,13 @@
         dom.aiKeyInput.type = dom.aiKeyInput.type === 'password' ? 'text' : 'password';
       });
     }
+    if (dom.aiProviderTabs) {
+      dom.aiProviderTabs.addEventListener('click', (e) => {
+        const btn = e.target.closest('.ai-provider-btn[data-ai-provider]');
+        if (!btn) return;
+        switchAiSettingsProvider(btn.dataset.aiProvider);
+      });
+    }
     if (dom.btnAiModelPicker) {
       dom.btnAiModelPicker.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -9240,6 +9454,7 @@
     populateGuideModal();
     renderAll();
     if (dom.aiSettingsModal && !dom.aiSettingsModal.classList.contains('hidden')) {
+      syncAiProviderTabsUI();
       syncAiModelPickerUI(state.aiModelDraft);
     }
     if (dom.pgnModal && !dom.pgnModal.classList.contains('hidden')) {
