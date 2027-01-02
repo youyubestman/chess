@@ -26,25 +26,27 @@ chess/
 ├── api/
 │   ├── _security.mjs       # Shared SSRF guard, same-origin/Fetch-Metadata check & burst limiter
 │   ├── coach.mjs           # Vercel Node.js Function: Engine-grounded OpenAI Coach (multi-turn Q&A) + metrics
+│   ├── pgn.mjs             # Vercel Node.js Function: Strict lichess.org Study/Game PGN importer + metrics
 │   ├── stt.mjs             # Vercel Node.js Function: OpenAI Speech-to-Text (gpt-4o-mini-transcribe / whisper-1) + metrics
 │   └── tts.mjs             # Vercel Node.js Function: Microsoft Neural TTS + 7d CDN cache + metrics
 ├── icons/icon.svg          # Custom SVG favicon & PWA app icon
 ├── manifest.webmanifest    # PWA web app manifest (Add to Home Screen)
-├── tests/                  # Zero-dependency regression suite (`npm test`: Perft, i18n, coach, 12 puzzles, API security)
-├── css/style.css           # Adaptive senior/kid-friendly UI, Eval Bar, 3 themes, 3D Princess CSS rig
+├── tests/                  # Zero-dependency regression suite (`npm test`: Perft, i18n, coach, 12 puzzles, PGN library, API security)
+├── css/style.css           # Adaptive senior/kid-friendly UI, Eval Bar, PGN Studio, 3 themes, 3D Princess CSS rig
 ├── js/
 │   ├── coach_lines.js      # 1,014 curated funny coach lines (27 flavors × 6 languages)
-│   ├── i18n.js             # 6-language UI dictionary (509 keys), browser auto-detect & formatters
+│   ├── i18n.js             # 6-language UI dictionary (616 keys), browser auto-detect & formatters
 │   ├── pieces.js           # Crisp SVG piece generator + localized piece labels
 │   ├── sound.js            # Zero-asset Web Audio procedural wood & coach SFX
-│   ├── engine.js           # Pure FIDE chess engine (zero DOM dependencies)
+│   ├── engine.js           # Pure FIDE chess engine (zero DOM dependencies, preserves initialFen)
 │   ├── ai.js               # Fast local Minimax + Alpha-Beta AI fallback & hint analyzer
 │   ├── stockfish_adapter.js# Lazy Web Worker bridge for Stockfish 19 Lite single-threaded WASM
 │   ├── coach.js            # Move evaluator, MY-perspective reactions & Teaching safety radar
 │   ├── puzzles.js          # 12 verified progressive Teaching Puzzles (4 chapters × 3 stages × 6 langs)
+│   ├── pgn_library.js      # PGN/FEN/multi-game parser, 12 classic teaching games, custom FEN validator & random generator
 │   ├── coach3d.js          # 3D Princess avatar (Ice/Snow), gaze tracking, lip-sync & speech queue
 │   ├── lan.js              # 6-digit MQTT signaling, WebRTC P2P, ECDH/AES-256-GCM relay, reconnect
-│   └── app.js              # Main app controller, Eval Bar, puzzles, UI rendering, drag/click, clocks & LAN protocol
+│   └── app.js              # Main app controller, Eval Bar, puzzles, PGN Studio CRUD, UI rendering, clocks & LAN protocol
 ├── vendor/stockfish/       # Stockfish 19 Lite single-threaded WASM (1.8 MB, no COOP/COEP needed)
 ├── vercel.json             # Immutable Cache-Control + application/wasm headers for /vendor/stockfish/*
 ├── docs/screenshots/       # Real live screenshots referenced by trilingual READMEs
@@ -64,9 +66,10 @@ Client scripts communicate via browser globals (`window.Chess*`) and **must** re
 7. `js/stockfish_adapter.js` (`ChessStockfish` — lazy Web Worker for Stockfish 19 Lite WASM)
 8. `js/coach.js` (`ChessCoach` — uses `ChessEngine`, `ChessAI`, `ChessI18n`)
 9. `js/puzzles.js` (`ChessPuzzles` — 12 verified 6-language teaching puzzles)
-10. `js/coach3d.js` (`ChessCoach3D`)
-11. `js/lan.js` (`ChessLAN` — reads `ChessI18n`)
-12. `js/app.js` (IIFE controller consuming all modules above)
+10. `js/pgn_library.js` (`ChessPGNLibrary` — PGN/FEN parser, 12 classic games, random generator)
+11. `js/coach3d.js` (`ChessCoach3D`)
+12. `js/lan.js` (`ChessLAN` — reads `ChessI18n`)
+13. `js/app.js` (IIFE controller consuming all modules above)
 
 ---
 

@@ -21,6 +21,7 @@ const sec = await import('../api/_security.mjs');
 const coach = await import('../api/coach.mjs');
 const stt = await import('../api/stt.mjs');
 const tts = await import('../api/tts.mjs');
+const pgnApi = await import('../api/pgn.mjs');
 
 // 1. Security helper: SSRF URL checks
 assert.equal(sec.isSafeHttpsBaseUrl('https://api.openai.com/v1/'), 'https://api.openai.com/v1');
@@ -34,9 +35,10 @@ for (const [name, handler] of [
   ['coach', coach.POST],
   ['stt', stt.POST],
   ['tts', tts.GET],
+  ['pgn', pgnApi.GET],
 ]) {
   const crossOriginReq = new Request('https://chess.iduqian.com/api/' + name, {
-    method: name === 'tts' ? 'GET' : 'POST',
+    method: name === 'tts' || name === 'pgn' ? 'GET' : 'POST',
     headers: {
       host: 'chess.iduqian.com',
       origin: 'https://evil.example.com',
@@ -48,7 +50,7 @@ for (const [name, handler] of [
   assert.equal(body.code, 'FORBIDDEN_ORIGIN');
 
   const crossSiteReq = new Request('https://chess.iduqian.com/api/' + name, {
-    method: name === 'tts' ? 'GET' : 'POST',
+    method: name === 'tts' || name === 'pgn' ? 'GET' : 'POST',
     headers: {
       host: 'chess.iduqian.com',
       'sec-fetch-site': 'cross-site',
@@ -175,7 +177,40 @@ for (const [name, handler] of [
   assert.equal(bigAudio.status, 413);
 }
 
-// 5. Burst rate limiter verification
+// 5. /api/pgn strict Lichess allowlist & SSRF rejection
+{
+  const nonLichess = await pgnApi.GET(
+    new Request('https://chess.iduqian.com/api/pgn?url=https://127.0.0.1/study/12345678', {
+      headers: { host: 'chess.iduqian.com' },
+    })
+  );
+  assert.equal(nonLichess.status, 400);
+  const nonLichessBody = await nonLichess.json();
+  assert.equal(nonLichessBody.code, 'UNSUPPORTED_SOURCE');
+
+  const origFetch = globalThis.fetch;
+  let fetchedUrl = '';
+  globalThis.fetch = async (url) => {
+    fetchedUrl = String(url);
+    return new Response('[Event "Kids Lesson"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0', { status: 200 });
+  };
+  try {
+    const okStudy = await pgnApi.GET(
+      new Request('https://chess.iduqian.com/api/pgn?url=https://lichess.org/study/AbCd1234', {
+        headers: { host: 'chess.iduqian.com' },
+      })
+    );
+    assert.equal(okStudy.status, 200);
+    assert.equal(fetchedUrl, 'https://lichess.org/api/study/AbCd1234.pgn?comments=false&variations=false');
+    const j = await okStudy.json();
+    assert.equal(j.kind, 'study');
+    assert.ok(j.pgn.includes('Qxf7#'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+// 6. Burst rate limiter verification
 {
   sec.resetBurstLimitsForTest();
   const makeReq = () =>

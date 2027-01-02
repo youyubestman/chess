@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="css/style.css?v=20270102j">
+  <link rel="stylesheet" href="css/style.css?v=20270102k">
 </head>
 <body data-theme="forest">
   <!-- 共享棋子矢量渐变定义（避免重复ID） -->
@@ -319,14 +319,34 @@
           </div>
         </div>
 
-        <!-- 对局记录与步进复盘 -->
+        <!-- 对局记录与棋谱管理 -->
         <div class="panel-card history-card">
           <div class="history-header">
             <h2 data-i18n="historyTitle">对局记录</h2>
             <div class="history-header-right">
-              <button type="button" id="btn-copy-pgn" class="history-pgn-btn hidden" data-i18n="btnCopyPgn" data-i18n-title="btnCopyPgn" title="复制棋谱">📋 复制棋谱</button>
               <span id="move-count-badge" class="muted-badge">共 0 步</span>
             </div>
+          </div>
+          <div class="history-toolbar" role="toolbar" data-i18n-aria="pgnToolbarAria" aria-label="棋谱工具栏">
+            <button type="button" id="btn-history-import" class="history-tool-btn" data-i18n-title="pgnImportBtn" title="导入棋谱">
+              <span aria-hidden="true">📥</span><span data-i18n="pgnShortImport">导入</span>
+            </button>
+            <button type="button" id="btn-history-library" class="history-tool-btn history-tool-accent" data-i18n-title="pgnLibraryBtn" title="棋谱库管理与经典名局">
+              <span aria-hidden="true">📚</span><span data-i18n="pgnShortLibrary">棋谱库</span><span id="pgn-saved-badge" class="history-tool-badge hidden">0</span>
+            </button>
+            <button type="button" id="btn-history-random" class="history-tool-btn" data-i18n-title="pgnRandomBtnTitle" title="随机生成一局棋谱">
+              <span aria-hidden="true">🎲</span><span data-i18n="pgnShortRandom">随机</span>
+            </button>
+            <button type="button" id="btn-history-save" class="history-tool-btn" data-i18n-title="pgnSaveBtnTitle" title="保存当前对局到棋谱库">
+              <span aria-hidden="true">💾</span><span data-i18n="pgnShortSave">保存</span>
+            </button>
+            <button type="button" id="btn-copy-pgn" class="history-tool-btn" data-i18n-title="btnCopyPgn" title="复制棋谱">
+              <span aria-hidden="true">📋</span><span data-i18n="pgnShortCopy">复制</span>
+            </button>
+          </div>
+          <div id="pgn-active-banner" class="pgn-active-banner hidden">
+            <span id="pgn-active-title" class="pgn-active-title"></span>
+            <button type="button" id="btn-pgn-active-edit" class="pgn-active-link" data-i18n="pgnEditShort">编辑</button>
           </div>
           <div id="move-history" class="move-history">
             <div class="history-empty" data-i18n="historyEmpty">还没有落子，开始第一局吧！</div>
@@ -334,11 +354,15 @@
           <div id="history-replay-bar" class="history-replay-bar hidden">
             <div class="replay-nav-group">
               <button type="button" id="btn-replay-start" class="replay-btn" data-i18n-aria="replayStartAria" data-i18n-title="replayStartAria" aria-label="回到开局" title="回到开局">⏮</button>
-              <button type="button" id="btn-replay-prev" class="replay-btn" data-i18n-aria="replayPrevAria" data-i18n-title="replayPrevAria" aria-label="上一步" title="上一步">◀</button>
-              <button type="button" id="btn-replay-next" class="replay-btn" data-i18n-aria="replayNextAria" data-i18n-title="replayNextAria" aria-label="下一步" title="下一步">▶</button>
+              <button type="button" id="btn-replay-prev" class="replay-btn" data-i18n-aria="replayPrevAria" data-i18n-title="replayPrevAria" aria-label="上一步" title="上一步">‹</button>
+              <button type="button" id="btn-replay-play" class="replay-btn replay-play-btn" data-i18n-aria="replayPlayAria" data-i18n-title="replayPlayAria" aria-label="自动播放棋谱" title="自动播放棋谱">▶</button>
+              <button type="button" id="btn-replay-next" class="replay-btn" data-i18n-aria="replayNextAria" data-i18n-title="replayNextAria" aria-label="下一步" title="下一步">›</button>
               <button type="button" id="btn-replay-live" class="replay-btn" data-i18n-aria="replayLiveAria" data-i18n-title="replayLiveAria" aria-label="回到当前最新一步" title="回到当前最新一步">⏭</button>
             </div>
-            <button type="button" id="replay-status-pill" class="replay-status-pill hidden"></button>
+            <div class="replay-right-group">
+              <button type="button" id="btn-replay-branch" class="replay-branch-btn hidden" data-i18n="btnReplayBranch" data-i18n-title="btnReplayBranchTitle" title="截断后续走法并从当前局面继续下棋">✂ 从此步续下</button>
+              <button type="button" id="replay-status-pill" class="replay-status-pill hidden"></button>
+            </div>
           </div>
         </div>
 
@@ -913,6 +937,193 @@
     </div>
   </div>
 
+  <!-- 棋谱库与自定义对局工作台弹窗（导入 / 增删改查 / 自定义摆棋 / 经典少儿名局 / 随机生成） -->
+  <div id="pgn-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pgn-modal-title">
+    <div class="modal-box pgn-modal-box">
+      <div class="guide-header">
+        <div>
+          <h3 id="pgn-modal-title" data-i18n="pgnModalTitle">📚 棋谱库与对局管理</h3>
+          <p class="modal-sub" data-i18n="pgnModalSub">管理已保存的对局记录、浏览少儿经典教学名局、导入 PGN/FEN/Lichess 棋谱，或自定义与随机生成棋谱。</p>
+        </div>
+        <button type="button" id="btn-pgn-modal-close" class="close-x" data-i18n-aria="pgnCloseAria" aria-label="关闭棋谱库">✕</button>
+      </div>
+
+      <div class="pgn-tabs" role="tablist">
+        <button type="button" class="pgn-tab-btn active" role="tab" aria-selected="true" data-pgn-tab="records">
+          <span aria-hidden="true">📂</span><span data-i18n="pgnTabRecords">我的棋谱</span><span id="pgn-tab-records-count" class="pgn-tab-count">0</span>
+        </button>
+        <button type="button" class="pgn-tab-btn" role="tab" aria-selected="false" data-pgn-tab="classics">
+          <span aria-hidden="true">🏆</span><span data-i18n="pgnTabClassics">经典名局</span>
+        </button>
+        <button type="button" class="pgn-tab-btn" role="tab" aria-selected="false" data-pgn-tab="import">
+          <span aria-hidden="true">📥</span><span data-i18n="pgnTabImport">导入棋谱</span>
+        </button>
+        <button type="button" class="pgn-tab-btn" role="tab" aria-selected="false" data-pgn-tab="custom">
+          <span aria-hidden="true">✏️</span><span data-i18n="pgnTabCustom">自定义 / 随机</span>
+        </button>
+      </div>
+
+      <div class="pgn-modal-body">
+        <!-- Tab 1: 我的棋谱（增删改查） -->
+        <div id="pgn-panel-records" class="pgn-tab-panel">
+          <div class="pgn-records-bar">
+            <input type="search" id="pgn-search-input" class="text-input pgn-search-input" data-i18n-placeholder="pgnSearchPlaceholder" placeholder="搜索棋谱标题、棋手或教学备注…" autocomplete="off">
+            <div class="pgn-records-bar-btns">
+              <button type="button" id="btn-pgn-save-current" class="action-btn action-primary pgn-mini-btn" data-i18n="pgnSaveCurrentBtn">💾 保存当前对局</button>
+              <button type="button" id="btn-pgn-new-custom" class="action-btn pgn-mini-btn" data-i18n="pgnNewCustomBtn">➕ 新建</button>
+              <button type="button" id="btn-pgn-export-all" class="action-btn pgn-mini-btn" data-i18n="pgnExportAllBtn">⬇ 导出 .pgn</button>
+            </div>
+          </div>
+          <div id="pgn-records-list" class="pgn-records-list"></div>
+        </div>
+
+        <!-- Tab 2: 经典名局（少儿教学精选 + 在线公开库引导） -->
+        <div id="pgn-panel-classics" class="pgn-tab-panel hidden">
+          <div id="pgn-classic-cats" class="pgn-chip-row" role="group">
+            <button type="button" class="pgn-filter-chip active" data-classic-cat="all" data-i18n="pgnCatAll">全部名局</button>
+            <button type="button" class="pgn-filter-chip" data-classic-cat="traps" data-i18n="pgnCatTraps">开局陷阱</button>
+            <button type="button" class="pgn-filter-chip" data-classic-cat="attack" data-i18n="pgnCatAttack">经典闪击</button>
+            <button type="button" class="pgn-filter-chip" data-classic-cat="brilliancy" data-i18n="pgnCatBrilliancy">历史传奇</button>
+            <button type="button" class="pgn-filter-chip" data-classic-cat="openings" data-i18n="pgnCatOpenings">必学开局</button>
+          </div>
+          <div id="pgn-classics-list" class="pgn-classics-grid"></div>
+          <div class="pgn-db-banner">
+            <div class="pgn-db-banner-text">
+              <strong data-i18n="pgnOnlineDbTitle">🌐 更多免费少儿教学公开棋谱库</strong>
+              <p data-i18n="pgnOnlineDbDesc">可在 Lichess Study（支持在本站「导入棋谱」直接粘贴链接拉取）、PGN Mentor 或 ChessKid 下载 .pgn 棋谱导入学习。</p>
+            </div>
+            <button type="button" id="btn-pgn-goto-import" class="action-btn pgn-mini-btn" data-i18n="pgnGotoImportBtn">去导入 Lichess ➔</button>
+          </div>
+        </div>
+
+        <!-- Tab 3: 导入棋谱（PGN / FEN / 文件 / Lichess 链接） -->
+        <div id="pgn-panel-import" class="pgn-tab-panel hidden">
+          <div class="pgn-import-box">
+            <label class="ai-field-label" for="pgn-lichess-url" data-i18n="pgnLichessLabel">🌐 从 Lichess Study 或对局链接一键拉取（免费公开教学库）</label>
+            <div class="pgn-lichess-row">
+              <input type="url" id="pgn-lichess-url" class="text-input ai-input" placeholder="https://lichess.org/study/..." autocomplete="off" spellcheck="false">
+              <button type="button" id="btn-pgn-fetch-lichess" class="action-btn pgn-mini-btn" data-i18n="pgnFetchLichessBtn">拉取棋谱</button>
+            </div>
+          </div>
+
+          <div class="pgn-import-box">
+            <div class="pgn-import-label-row">
+              <label class="ai-field-label" for="pgn-import-text" data-i18n="pgnPasteLabel">📋 粘贴 PGN 棋谱、走法文本或 FEN 局面（支持多局合并 .pgn）</label>
+              <div class="pgn-import-file-wrap">
+                <input type="file" id="pgn-file-input" class="hidden" accept=".pgn,.txt,text/plain">
+                <button type="button" id="btn-pgn-pick-file" class="history-tool-btn" data-i18n="pgnPickFileBtn">📁 上传 .pgn 文件</button>
+              </div>
+            </div>
+            <textarea id="pgn-import-text" class="pgn-textarea" rows="6" data-i18n-placeholder="pgnImportPlaceholder" placeholder="示例：1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ... 或直接粘贴完整 PGN / FEN 字符串" spellcheck="false"></textarea>
+            <p id="pgn-import-status" class="ai-settings-status hidden"></p>
+            <div class="pgn-action-row">
+              <button type="button" id="btn-pgn-import-load" class="action-btn" data-i18n="pgnImportLoadBtn">▶ 载入到棋盘</button>
+              <button type="button" id="btn-pgn-import-save" class="action-btn action-primary" data-i18n="pgnImportSaveBtn">💾 导入并保存到我的棋谱</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: 自定义棋谱 / 编辑记录 / 摆棋编辑器 / 随机生成 -->
+        <div id="pgn-panel-custom" class="pgn-tab-panel hidden">
+          <div class="pgn-random-strip">
+            <div class="pgn-random-left">
+              <strong data-i18n="pgnRandomStripTitle">🎲 随机生成教学棋谱</strong>
+              <div id="pgn-random-styles" class="pgn-chip-row pgn-chip-compact" role="group">
+                <button type="button" class="pgn-filter-chip active" data-random-style="opening" data-i18n="pgnRandOpening">经典开局</button>
+                <button type="button" class="pgn-filter-chip" data-random-style="tactical" data-i18n="pgnRandTactical">激战战术</button>
+                <button type="button" class="pgn-filter-chip" data-random-style="balanced" data-i18n="pgnRandBalanced">均衡实战</button>
+              </div>
+            </div>
+            <button type="button" id="btn-pgn-gen-random" class="action-btn action-hint pgn-mini-btn" data-i18n="pgnGenRandomBtn">🎲 随机生成一局</button>
+          </div>
+
+          <div class="pgn-custom-head">
+            <span id="pgn-custom-mode-tag" class="puzzle-chapter-badge" data-i18n="pgnCustomModeNew">新建自定义棋谱</span>
+            <button type="button" id="btn-pgn-custom-reset" class="link-btn" data-i18n="pgnCustomResetBtn">清空重置</button>
+          </div>
+
+          <div class="pgn-custom-grid">
+            <div class="ai-field">
+              <label class="ai-field-label" for="pgn-custom-title" data-i18n="pgnFieldTitle">棋谱标题</label>
+              <input type="text" id="pgn-custom-title" class="text-input ai-input pgn-text-input" maxlength="60" data-i18n-placeholder="pgnFieldTitlePh" placeholder="例如：父子周末教学局 / 骑士捉双练习">
+            </div>
+            <div class="ai-field">
+              <label class="ai-field-label" data-i18n="pgnFieldResult">对局结果</label>
+              <div id="pgn-custom-result-group" class="pgn-result-pills" role="group">
+                <button type="button" class="pgn-res-pill active" data-result="*">*</button>
+                <button type="button" class="pgn-res-pill" data-result="1-0">1-0</button>
+                <button type="button" class="pgn-res-pill" data-result="0-1">0-1</button>
+                <button type="button" class="pgn-res-pill" data-result="1/2-1/2">½-½</button>
+              </div>
+            </div>
+            <div class="ai-field">
+              <label class="ai-field-label" for="pgn-custom-white" data-i18n="pgnFieldWhite">白方棋手</label>
+              <input type="text" id="pgn-custom-white" class="text-input ai-input pgn-text-input" maxlength="32" data-i18n-placeholder="pgnFieldWhitePh" placeholder="白方">
+            </div>
+            <div class="ai-field">
+              <label class="ai-field-label" for="pgn-custom-black" data-i18n="pgnFieldBlack">黑方棋手</label>
+              <input type="text" id="pgn-custom-black" class="text-input ai-input pgn-text-input" maxlength="32" data-i18n-placeholder="pgnFieldBlackPh" placeholder="黑方">
+            </div>
+          </div>
+
+          <div class="ai-field">
+            <label class="ai-field-label" for="pgn-custom-note" data-i18n="pgnFieldNote">教学备注 / 复盘心得（可选）</label>
+            <input type="text" id="pgn-custom-note" class="text-input ai-input pgn-text-input" maxlength="160" data-i18n-placeholder="pgnFieldNotePh" placeholder="写下这局的亮点或给孩子的小提示…">
+          </div>
+
+          <div class="ai-field">
+            <div class="pgn-import-label-row">
+              <label class="ai-field-label" for="pgn-custom-fen" data-i18n="pgnFieldFen">初始局面 FEN（留空默认标准开局）</label>
+              <div class="pgn-inline-tools">
+                <button type="button" id="btn-pgn-grab-board" class="history-tool-btn" data-i18n="pgnGrabBoardBtn">📋 读取当前棋盘</button>
+                <button type="button" id="btn-pgn-toggle-setup" class="history-tool-btn history-tool-accent" data-i18n="pgnToggleSetupBtn">🎨 摆棋编辑器</button>
+              </div>
+            </div>
+            <input type="text" id="pgn-custom-fen" class="text-input ai-input" placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" autocomplete="off" spellcheck="false">
+          </div>
+
+          <!-- 可视化自定义摆棋编辑器（可展开） -->
+          <div id="pgn-board-setup-wrap" class="pgn-board-setup-wrap hidden">
+            <div class="pgn-setup-layout">
+              <div id="pgn-setup-grid" class="pgn-setup-grid" role="grid"></div>
+              <div class="pgn-setup-side">
+                <div class="pgn-setup-section-label" data-i18n="pgnSetupPickPiece">点选棋子再点击格子摆放：</div>
+                <div id="pgn-setup-palette" class="pgn-setup-palette"></div>
+                <div class="pgn-setup-turn-row">
+                  <span data-i18n="pgnSetupTurnLabel">先行方：</span>
+                  <div id="pgn-setup-turn-group" class="pgn-result-pills">
+                    <button type="button" class="pgn-res-pill active" data-setup-turn="w" data-i18n="sideWhite">白方</button>
+                    <button type="button" class="pgn-res-pill" data-setup-turn="b" data-i18n="sideBlack">黑方</button>
+                  </div>
+                </div>
+                <div class="pgn-setup-quick-btns">
+                  <button type="button" id="btn-setup-standard" class="history-tool-btn" data-i18n="pgnSetupStandard">标准开局</button>
+                  <button type="button" id="btn-setup-kings" class="history-tool-btn" data-i18n="pgnSetupKings">仅留双王</button>
+                  <button type="button" id="btn-setup-clear" class="history-tool-btn" data-i18n="pgnSetupClear">清空棋盘</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ai-field">
+            <div class="pgn-import-label-row">
+              <label class="ai-field-label" for="pgn-custom-moves" data-i18n="pgnFieldMoves">走法序列（支持 SAN 如 1. e4 e5 或坐标如 e2e4，可留空）</label>
+              <button type="button" id="btn-pgn-grab-moves" class="history-tool-btn" data-i18n="pgnGrabMovesBtn">📥 填入当前对局走法</button>
+            </div>
+            <textarea id="pgn-custom-moves" class="pgn-textarea" rows="3" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5" spellcheck="false"></textarea>
+          </div>
+
+          <p id="pgn-custom-status" class="ai-settings-status hidden"></p>
+
+          <div class="pgn-action-row">
+            <button type="button" id="btn-pgn-custom-load" class="action-btn" data-i18n="pgnCustomLoadBtn">▶ 载入到棋盘</button>
+            <button type="button" id="btn-pgn-custom-save" class="action-btn action-primary" data-i18n="pgnCustomSaveBtn">💾 保存到我的棋谱</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 对方请求弹窗（悔棋 / 和棋 / 再来一局） -->
   <div id="request-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="request-title">
     <div class="modal-box confirm-box request-box">
@@ -929,16 +1140,17 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/coach_lines.js?v=20270101o"></script>
-  <script src="js/i18n.js?v=20270102i"></script>
+  <script src="js/i18n.js?v=20270102k"></script>
   <script src="js/pieces.js?v=20270101l"></script>
   <script src="js/sound.js?v=20270101l"></script>
-  <script src="js/engine.js?v=20270101l"></script>
+  <script src="js/engine.js?v=20270102k"></script>
   <script src="js/ai.js?v=20270102c"></script>
   <script src="js/stockfish_adapter.js?v=20270102g"></script>
-  <script src="js/coach.js?v=20270102g"></script>
+  <script src="js/coach.js?v=20270102k"></script>
   <script src="js/puzzles.js?v=20270102i"></script>
+  <script src="js/pgn_library.js?v=20270102k"></script>
   <script src="js/coach3d.js?v=20270101w"></script>
   <script src="js/lan.js?v=20270101l"></script>
-  <script src="js/app.js?v=20270102j"></script>
+  <script src="js/app.js?v=20270102k"></script>
 </body>
 </html>

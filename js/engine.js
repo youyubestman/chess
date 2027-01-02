@@ -130,6 +130,7 @@
 
       const key = this.getPositionKey();
       this.positionCounts[key] = 1;
+      this.initialFen = this.toFEN();
     }
 
     toFEN() {
@@ -169,6 +170,7 @@
 
     clone() {
       const copy = new ChessEngine(this.toFEN());
+      copy.initialFen = this.initialFen || INITIAL_FEN;
       copy.positionCounts = Object.assign(Object.create(null), this.positionCounts);
       copy.manualResult = this.manualResult ? Object.assign({}, this.manualResult) : null;
       // History is intentionally lightweight on clones used by AI

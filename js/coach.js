@@ -934,6 +934,9 @@
     const now = new Date();
     const dateStr = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(now.getDate()).padStart(2, '0')}`;
     const cleanTag = (v, fb) => String(v || fb).replace(/["\r\n]+/g, ' ').trim();
+    const EngineCtor = global.ChessEngine || (typeof require === 'function' ? require('./engine.js') : null);
+    const startFen = engine.initialFen || (EngineCtor ? EngineCtor.INITIAL_FEN : '');
+    const isCustomStart = Boolean(startFen && EngineCtor && startFen !== EngineCtor.INITIAL_FEN);
     const headers = [
       `[Event "${cleanTag(info.event, 'Family Chess')}"]`,
       `[Site "https://chess.iduqian.com"]`,
@@ -942,14 +945,21 @@
       `[Black "${cleanTag(info.black, 'Black')}"]`,
       `[Result "${result}"]`,
     ];
+    if (isCustomStart) {
+      headers.push(`[SetUp "1"]`);
+      headers.push(`[FEN "${cleanTag(startFen, EngineCtor.INITIAL_FEN)}"]`);
+    }
 
-    const replay = new global.ChessEngine();
+    const replay = new EngineCtor(startFen);
     const tokens = [];
     const hist = Array.isArray(engine.history) ? engine.history : [];
     for (let i = 0; i < hist.length; i++) {
       const rec = hist[i];
+      const moveNum = replay.fullMoveNumber;
+      const side = replay.turn;
       const san = moveToSAN(replay, rec);
-      if (i % 2 === 0) tokens.push(`${Math.floor(i / 2) + 1}. ${san}`);
+      if (side === 'w') tokens.push(`${moveNum}. ${san}`);
+      else if (i === 0) tokens.push(`${moveNum}... ${san}`);
       else tokens.push(san);
       replay.makeMove(rec.from.row, rec.from.col, rec.to.row, rec.to.col, rec.promotion || null);
     }
