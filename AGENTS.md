@@ -24,13 +24,17 @@ chess/
 ├── .gitignore              # Ignores .vercel, node_modules/, .DS_Store, .env*, *.log
 ├── .vercelignore           # Excludes docs/, README*.md, AGENTS.md, node_modules from Vercel deploy
 ├── api/
-│   ├── coach.mjs           # Vercel Node.js Function: Engine-grounded OpenAI Coach (move/hint/ask) + metrics
+│   ├── _security.mjs       # Shared SSRF guard, same-origin/Fetch-Metadata check & burst limiter
+│   ├── coach.mjs           # Vercel Node.js Function: Engine-grounded OpenAI Coach (multi-turn Q&A) + metrics
 │   ├── stt.mjs             # Vercel Node.js Function: OpenAI Speech-to-Text (gpt-4o-mini-transcribe / whisper-1) + metrics
 │   └── tts.mjs             # Vercel Node.js Function: Microsoft Neural TTS + 7d CDN cache + metrics
+├── icons/icon.svg          # Custom SVG favicon & PWA app icon
+├── manifest.webmanifest    # PWA web app manifest (Add to Home Screen)
+├── tests/                  # Zero-dependency regression suite (`npm test`: Perft, i18n, coach, API security)
 ├── css/style.css           # Adaptive senior/kid-friendly UI, 3 themes, 3D Princess CSS rig
 ├── js/
 │   ├── coach_lines.js      # 1,014 curated funny coach lines (27 flavors × 6 languages)
-│   ├── i18n.js             # 6-language UI dictionary (456 keys), browser auto-detect & formatters
+│   ├── i18n.js             # 6-language UI dictionary (471 keys), browser auto-detect & formatters
 │   ├── pieces.js           # Crisp SVG piece generator + localized piece labels
 │   ├── sound.js            # Zero-asset Web Audio procedural wood & coach SFX
 │   ├── engine.js           # Pure FIDE chess engine (zero DOM dependencies)
@@ -74,8 +78,8 @@ python3 -m http.server 8080
 npm install
 npx vercel dev
 
-# Fast syntax check across all JS/MJS files
-for f in js/*.js api/*.mjs; do node --check "$f" || exit 1; done
+# Run full regression suite (syntax check + Perft + 6-lang i18n + coach + API security)
+npm test
 
 # Production deployment to Vercel (no GitHub required)
 vercel deploy --prod

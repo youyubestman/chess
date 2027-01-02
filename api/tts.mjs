@@ -1,5 +1,6 @@
 import { metric } from '@vercel/functions';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+import { checkBurstLimit, enforceSameOrigin } from './_security.mjs';
 
 export const maxDuration = 20;
 
@@ -114,6 +115,11 @@ async function synthesizeWithEdgeNeural(text, voice, prosody) {
 }
 
 async function handleRequest(request) {
+  const originErr = enforceSameOrigin(request);
+  if (originErr) return originErr;
+  const rateErr = checkBurstLimit(request, 'tts', 60, 60000);
+  if (rateErr) return rateErr;
+
   const startedAt = performance.now();
   let lang = 'zh';
   let tier = 'good';

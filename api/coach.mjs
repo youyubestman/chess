@@ -1,4 +1,5 @@
 import { metric } from '@vercel/functions';
+import { checkBurstLimit, enforceSameOrigin, isSafeHttpsBaseUrl } from './_security.mjs';
 
 export const maxDuration = 25;
 
@@ -16,33 +17,6 @@ const LANG_NAME = {
 
 const VALID_MODES = new Set(['move', 'hint', 'ask', 'test']);
 const VALID_LANGS = new Set(Object.keys(LANG_NAME));
-
-function isSafeHttpsBaseUrl(raw) {
-  if (!raw || typeof raw !== 'string') return null;
-  let parsed;
-  try {
-    parsed = new URL(raw.trim());
-  } catch (_) {
-    return null;
-  }
-  if (parsed.protocol !== 'https:') return null;
-  if (parsed.username || parsed.password) return null;
-  const host = (parsed.hostname || '').toLowerCase();
-  if (!host || !host.includes('.')) return null;
-  if (
-    host === 'localhost' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.localhost')
-  ) {
-    return null;
-  }
-  // Block bare IPv4 / IPv6 literals to prevent SSRF to private/metadata IPs
-  if (/^[\d.]+$/.test(host) || host.includes(':')) {
-    return null;
-  }
-  return parsed.toString().replace(/\/+$/, '');
-}
 
 function getServerConfig() {
   const apiKey = (process.env.OPENAI_API_KEY || '').trim();
@@ -233,6 +207,22 @@ function cleanReplyText(raw, mode, lang) {
   return text;
 }
 
+function sanitizeChatHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const recent = raw.slice(-6);
+  for (let i = 0; i < recent.length; i++) {
+    const item = recent[i];
+    if (!item || typeof item !== 'object') continue;
+    const role = item.role === 'assistant' ? 'assistant' : item.role === 'user' ? 'user' : null;
+    const content = clampString(item.text || item.content, 200);
+    if (role && content) {
+      out.push({ role, content });
+    }
+  }
+  return out;
+}
+
 export async function GET() {
   const cfg = getServerConfig();
   return Response.json(
@@ -252,6 +242,11 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  const originErr = enforceSameOrigin(request);
+  if (originErr) return originErr;
+  const rateErr = checkBurstLimit(request, 'coach', 36, 60000);
+  if (rateErr) return rateErr;
+
   const startedAt = performance.now();
   const cfg = resolveRequestConfig(request);
 
@@ -290,7 +285,9 @@ export async function POST(request) {
 
   const ctx = mode === 'test' ? {} : sanitizeContext(body?.context);
   const { system, user } = buildPrompts(mode, lang, ctx, question);
-  const maxTokens = mode === 'test' ? 45 : mode === 'ask' ? 110 : 75;
+  const priorTurns = mode === 'ask' ? sanitizeChatHistory(body?.chatHistory) : [];
+  const messages = [{ role: 'system', content: system }, ...priorTurns, { role: 'user', content: user }];
+  const maxTokens = mode === 'test' ? 45 : mode === 'ask' ? 115 : 75;
 
   try {
     const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
@@ -301,10 +298,7 @@ export async function POST(request) {
       },
       body: JSON.stringify({
         model: cfg.model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
+        messages,
         temperature: mode === 'ask' ? 0.45 : 0.65,
         max_tokens: maxTokens,
       }),

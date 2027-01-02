@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b945c"/>
+      <stop offset="100%" stop-color="#225e39"/>
+    </linearGradient>
+    <linearGradient id="king" x1="20%" y1="8%" x2="80%" y2="95%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="60%" stop-color="#faf2e2"/>
+      <stop offset="100%" stop-color="#e5d3b3"/>
+    </linearGradient>
+    <clipPath id="boardClip">
+      <rect x="14" y="14" width="100" height="100" rx="20"/>
+    </clipPath>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <g clip-path="url(#boardClip)" opacity="0.28">
+    <rect x="14" y="14" width="50" height="50" fill="#eeeed2"/>
+    <rect x="64" y="64" width="50" height="50" fill="#eeeed2"/>
+    <rect x="64" y="14" width="50" height="50" fill="#173d25"/>
+    <rect x="14" y="64" width="50" height="50" fill="#173d25"/>
+  </g>
+  <rect x="14" y="14" width="100" height="100" rx="20" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="2.5"/>
+  <!-- Stylized Crisp Chess King Crown -->
+  <g fill="url(#king)" stroke="#233728" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M64 23v14M57 29h14"/>
+    <path d="M40 84c-8-14-9-31 4-38 8-4 15 1 20 8 5-7 12-12 20-8 13 7 12 24 4 38H40z"/>
+    <rect x="37" y="84" width="54" height="11" rx="5"/>
+    <rect x="32" y="95" width="64" height="11" rx="5.5"/>
+  </g>
+</svg>

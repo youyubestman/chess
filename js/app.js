@@ -93,12 +93,18 @@
     coachAiServerEnabled: false,
     coachAiServerModel: '',
     coachAiLocal: { apiKey: '', model: '', baseUrl: '' },
+    coachAiSessionOnly: false,
     coachAiModel: '',
     coachAiThinking: false,
     coachAiBackoffUntil: 0,
     coachAiSeq: 0,
     coachToken: 0,
     coachPokeCount: 0,
+    coachChatHistory: [], // last 6 Q&A turns [{ role, text }]
+    coachVisuals: { arrows: [], squares: [] }, // SVG arrows & highlights extracted from AI coach reply
+    sfEvalCache: { fen: '', cp: null, bestMove: null },
+    reviewPly: null, // null = live game; 0..history.length-1 = historical replay ply
+    reviewCache: { sig: '', engine: null },
     voiceInput: {
       active: false,
       transcribing: false,
@@ -172,6 +178,7 @@
   // DOM references
   const dom = {
     boardGrid: document.getElementById('board-grid'),
+    boardArrowsLayer: document.getElementById('board-arrows-layer'),
     animLayer: document.getElementById('anim-layer'),
     dragGhost: document.getElementById('drag-ghost'),
 
@@ -217,6 +224,7 @@
     btnAiToggleKey: document.getElementById('btn-ai-toggle-key'),
     aiModelInput: document.getElementById('ai-model-input'),
     aiBaseUrlInput: document.getElementById('ai-baseurl-input'),
+    aiSessionOnly: document.getElementById('ai-session-only'),
     aiSettingsStatus: document.getElementById('ai-settings-status'),
     btnAiClear: document.getElementById('btn-ai-clear'),
     btnAiTest: document.getElementById('btn-ai-test'),
@@ -282,6 +290,13 @@
 
     moveHistory: document.getElementById('move-history'),
     moveCountBadge: document.getElementById('move-count-badge'),
+    btnCopyPgn: document.getElementById('btn-copy-pgn'),
+    historyReplayBar: document.getElementById('history-replay-bar'),
+    btnReplayStart: document.getElementById('btn-replay-start'),
+    btnReplayPrev: document.getElementById('btn-replay-prev'),
+    btnReplayNext: document.getElementById('btn-replay-next'),
+    btnReplayLive: document.getElementById('btn-replay-live'),
+    replayStatusPill: document.getElementById('replay-status-pill'),
 
     promoModal: document.getElementById('promotion-modal'),
     promoChoices: document.getElementById('promotion-choices'),
@@ -605,7 +620,50 @@
     return state.playerNames[color] || side;
   }
 
+  function isReviewingHistory() {
+    return (
+      typeof state.reviewPly === 'number' &&
+      state.reviewPly >= 0 &&
+      state.reviewPly < state.engine.history.length
+    );
+  }
+
+  function getDisplayedEngine() {
+    if (!isReviewingHistory()) return state.engine;
+    const ply = state.reviewPly;
+    const hist = state.engine.history;
+    const lastRec = hist.length > 0 ? hist[hist.length - 1] : null;
+    const sig = `${hist.length}|${ply}|${lastRec ? `${lastRec.from.row},${lastRec.from.col}-${lastRec.to.row},${lastRec.to.col}` : ''}`;
+    if (state.reviewCache.sig === sig && state.reviewCache.engine) {
+      return state.reviewCache.engine;
+    }
+    const replay = new ChessEngine();
+    for (let i = 0; i < ply && i < hist.length; i++) {
+      const m = hist[i];
+      replay.makeMove(m.from.row, m.from.col, m.to.row, m.to.col, m.promotion || null);
+    }
+    state.reviewCache = { sig, engine: replay };
+    return replay;
+  }
+
+  function setReviewPly(rawPly) {
+    const total = state.engine.history.length;
+    if (total === 0 || rawPly === null || rawPly >= total) {
+      state.reviewPly = null;
+    } else {
+      state.reviewPly = Math.max(0, Math.min(total - 1, Math.floor(rawPly)));
+      state.selected = null;
+      state.legalTargets = [];
+      state.teachSafetyMap = null;
+    }
+    renderBoard();
+    renderStatusCard();
+    renderHistory();
+    renderControls();
+  }
+
   function isHumanTurn() {
+    if (isReviewingHistory()) return false;
     const status = state.engine.getGameStatus();
     if (status.isOver) return false;
     if (state.pendingPromotion) return false;
@@ -716,7 +774,9 @@
       typeof ChessStockfish !== 'undefined' &&
       typeof ChessStockfish.init === 'function'
     ) {
-      ChessStockfish.init();
+      ChessStockfish.init().then((ok) => {
+        if (ok) preAnalyzeForCoach();
+      });
     }
   }
 
@@ -743,12 +803,104 @@
     return wrap;
   }
 
+  function renderBoardArrows() {
+    const svg = dom.boardArrowsLayer;
+    if (!svg) return;
+    if (isReviewingHistory()) {
+      svg.innerHTML = '';
+      return;
+    }
+
+    const arrows = [];
+    const squares = [];
+    if (state.coachEnabled && state.coachVisuals) {
+      if (Array.isArray(state.coachVisuals.arrows)) {
+        state.coachVisuals.arrows.forEach((a) => arrows.push(a));
+      }
+      if (Array.isArray(state.coachVisuals.squares)) {
+        state.coachVisuals.squares.forEach((s) => squares.push(s));
+      }
+    }
+    // Also draw a crisp green guide arrow for the active Hint move
+    if (state.hintMove && state.hintMove.from && state.hintMove.to) {
+      const dup = arrows.some(
+        (a) =>
+          a.from.row === state.hintMove.from.row &&
+          a.from.col === state.hintMove.from.col &&
+          a.to.row === state.hintMove.to.row &&
+          a.to.col === state.hintMove.to.col
+      );
+      if (!dup) {
+        arrows.unshift({ from: state.hintMove.from, to: state.hintMove.to, tone: 'good' });
+      }
+    }
+
+    if (arrows.length === 0 && squares.length === 0) {
+      svg.innerHTML = '';
+      return;
+    }
+
+    const toCenter = (r, c) => {
+      const vr = state.flipped ? 7 - r : r;
+      const vc = state.flipped ? 7 - c : c;
+      return { x: vc * 100 + 50, y: vr * 100 + 50 };
+    };
+
+    const parts = [];
+    squares.forEach((sq) => {
+      const vr = state.flipped ? 7 - sq.row : sq.row;
+      const vc = state.flipped ? 7 - sq.col : sq.col;
+      const stroke = sq.tone === 'danger' ? '#e04238' : '#e09a1e';
+      parts.push(
+        `<rect class="coach-sq-ring" x="${vc * 100 + 8}" y="${vr * 100 + 8}" width="84" height="84" rx="14" stroke="${stroke}"/>`
+      );
+    });
+
+    arrows.slice(0, 2).forEach((arr, idx) => {
+      const p1 = toCenter(arr.from.row, arr.from.col);
+      const p2 = toCenter(arr.to.row, arr.to.col);
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 10) return;
+      const ux = dx / len;
+      const uy = dy / len;
+      const startX = p1.x + ux * 16;
+      const startY = p1.y + uy * 16;
+      const tipX = p2.x - ux * 10;
+      const tipY = p2.y - uy * 10;
+      const lineEndX = tipX - ux * 22;
+      const lineEndY = tipY - uy * 22;
+      const perpX = -uy;
+      const perpY = ux;
+      const wing = 19;
+      const b1x = lineEndX + perpX * wing;
+      const b1y = lineEndY + perpY * wing;
+      const b2x = lineEndX - perpX * wing;
+      const b2y = lineEndY - perpY * wing;
+      const color =
+        arr.tone === 'danger'
+          ? '#e04238'
+          : idx === 0
+            ? '#1d9a5a'
+            : '#e09a1e';
+
+      parts.push(
+        `<line class="coach-arrow-line" x1="${startX.toFixed(1)}" y1="${startY.toFixed(1)}" x2="${lineEndX.toFixed(1)}" y2="${lineEndY.toFixed(1)}" stroke="${color}" stroke-width="15"/>`,
+        `<polygon class="coach-arrow-head" points="${tipX.toFixed(1)},${tipY.toFixed(1)} ${b1x.toFixed(1)},${b1y.toFixed(1)} ${b2x.toFixed(1)},${b2y.toFixed(1)}" fill="${color}"/>`
+      );
+    });
+
+    svg.innerHTML = parts.join('');
+  }
+
   function renderBoard() {
-    const engine = state.engine;
+    const reviewing = isReviewingHistory();
+    const engine = getDisplayedEngine();
     const lastMove = engine.history.length > 0 ? engine.history[engine.history.length - 1] : null;
     const inCheck = engine.isInCheck(engine.turn);
     const kingInCheckPos = inCheck ? engine.findKing(engine.turn) : null;
-    const canInteract = isHumanTurn();
+    const canInteract = !reviewing && isHumanTurn();
 
     // Index legal target squares for quick lookup
     const targetMap = new Map();
@@ -796,11 +948,11 @@
           sq.classList.add('last-move');
         }
 
-        if (state.selected && state.selected.row === r && state.selected.col === c) {
+        if (!reviewing && state.selected && state.selected.row === r && state.selected.col === c) {
           sq.classList.add('selected');
         }
 
-        if (state.hintMove) {
+        if (!reviewing && state.hintMove) {
           if (state.hintMove.from.row === r && state.hintMove.from.col === c) {
             sq.classList.add('hint-from');
           } else if (state.hintMove.to.row === r && state.hintMove.to.col === c) {
@@ -821,6 +973,7 @@
           }
           // 虚拟助教：在我方最新落子的棋子右上角展示大号搞笑图标徽章
           if (
+            !reviewing &&
             state.coachEnabled &&
             state.coachEval &&
             state.coachEval.showBoardBadge !== false &&
@@ -890,6 +1043,7 @@
 
     dom.boardGrid.innerHTML = '';
     dom.boardGrid.appendChild(frag);
+    renderBoardArrows();
   }
 
   function calcInputWidthCss(text) {
@@ -982,6 +1136,15 @@
       ? t('roundTotal', { n: completedRounds })
       : t('roundNum', { n: state.engine.fullMoveNumber });
     dom.statusCard.classList.remove('is-check', 'is-over');
+
+    if (isReviewingHistory()) {
+      dom.statusTitle.textContent = t('replayViewingPill', { n: state.reviewPly });
+      dom.statusTip.textContent = t('replayStatusTip', {
+        n: state.reviewPly,
+        total: state.engine.history.length,
+      });
+      return;
+    }
 
     if (status.isOver) {
       dom.statusCard.classList.add('is-over');
@@ -1095,25 +1258,42 @@
 
   function renderHistory() {
     const history = state.engine.history;
-    const last = history.length > 0 ? history[history.length - 1] : null;
-    const sig = `${state.lang}|${history.length}|${
+    const total = history.length;
+    const reviewing = isReviewingHistory();
+    const activePly = reviewing ? state.reviewPly : total;
+    const last = total > 0 ? history[total - 1] : null;
+    const sig = `${state.lang}|${total}|${reviewing ? state.reviewPly : 'live'}|${
       last ? `${last.from.row},${last.from.col}-${last.to.row},${last.to.col}-${last.promotion || ''}` : 'empty'
     }`;
     const changed = sig !== lastHistorySignature;
     const prevCount = lastHistorySignature ? parseInt(lastHistorySignature.split('|')[1], 10) : 0;
 
-    dom.moveCountBadge.textContent = t('moveCount', { n: history.length });
+    dom.moveCountBadge.textContent = t('moveCount', { n: total });
+    if (dom.btnCopyPgn) dom.btnCopyPgn.classList.toggle('hidden', total === 0);
+    if (dom.historyReplayBar) dom.historyReplayBar.classList.toggle('hidden', total === 0);
+    if (total > 0) {
+      if (dom.btnReplayStart) dom.btnReplayStart.disabled = activePly <= 0;
+      if (dom.btnReplayPrev) dom.btnReplayPrev.disabled = activePly <= 0;
+      if (dom.btnReplayNext) dom.btnReplayNext.disabled = !reviewing;
+      if (dom.btnReplayLive) dom.btnReplayLive.disabled = !reviewing;
+      if (dom.replayStatusPill) {
+        dom.replayStatusPill.classList.toggle('hidden', !reviewing);
+        if (reviewing) {
+          dom.replayStatusPill.textContent = t('replayViewingPill', { n: state.reviewPly });
+        }
+      }
+    }
 
     if (!changed) return;
     lastHistorySignature = sig;
 
-    if (history.length === 0) {
+    if (total === 0) {
       dom.moveHistory.innerHTML = `<div class="history-empty">${t('historyEmpty')}</div>`;
       return;
     }
 
     const frag = document.createDocumentFragment();
-    for (let i = 0; i < history.length; i += 2) {
+    for (let i = 0; i < total; i += 2) {
       const wMove = history[i];
       const bMove = history[i + 1] || null;
       const wText = ChessI18n.formatMove(wMove);
@@ -1125,15 +1305,28 @@
       num.className = 'history-num';
       num.textContent = `${wMove.moveNumber}.`;
 
+      const wPly = i + 1;
       const wCell = document.createElement('span');
-      wCell.className = 'history-cell' + (i === history.length - 1 ? ' latest' : '');
+      wCell.className =
+        'history-cell clickable' +
+        (i === total - 1 ? ' latest' : '') +
+        (reviewing && state.reviewPly === wPly ? ' reviewing' : '');
+      wCell.dataset.ply = String(wPly);
       wCell.textContent = wText;
       wCell.title = `${ChessI18n.sideName('w')}: ${wText}`;
 
       const bCell = document.createElement('span');
-      bCell.className = 'history-cell' + (bMove && i + 1 === history.length - 1 ? ' latest' : '');
+      const bPly = i + 2;
+      bCell.className =
+        'history-cell' +
+        (bMove ? ' clickable' : '') +
+        (bMove && i + 1 === total - 1 ? ' latest' : '') +
+        (bMove && reviewing && state.reviewPly === bPly ? ' reviewing' : '');
+      if (bMove) {
+        bCell.dataset.ply = String(bPly);
+        bCell.title = `${ChessI18n.sideName('b')}: ${bText}`;
+      }
       bCell.textContent = bText;
-      if (bMove) bCell.title = `${ChessI18n.sideName('b')}: ${bText}`;
 
       row.appendChild(num);
       row.appendChild(wCell);
@@ -1143,8 +1336,7 @@
 
     dom.moveHistory.innerHTML = '';
     dom.moveHistory.appendChild(frag);
-    // 只要步数有变化（新落子 / 悔棋 / 同步），自动平滑滚动到最新步
-    if (history.length !== prevCount || history.length > 0) {
+    if (!reviewing && (total !== prevCount || total > 0)) {
       scrollHistoryToBottom();
     }
   }
@@ -1204,34 +1396,52 @@
 
   function loadLocalAiConfig() {
     state.coachAiLocal = { apiKey: '', model: '', baseUrl: '' };
+    state.coachAiSessionOnly = false;
     try {
-      const raw = localStorage.getItem(STORAGE_AI_KEY);
-      if (!raw) return;
-      const data = JSON.parse(raw);
-      if (data && typeof data === 'object') {
-        state.coachAiLocal = {
-          apiKey: typeof data.apiKey === 'string' ? data.apiKey.trim().slice(0, 256) : '',
-          model: typeof data.model === 'string' ? data.model.trim().slice(0, 80) : '',
-          baseUrl: typeof data.baseUrl === 'string' ? data.baseUrl.trim().slice(0, 240) : '',
-        };
+      let raw = null;
+      let fromSession = false;
+      try {
+        raw = sessionStorage.getItem(STORAGE_AI_KEY);
+        if (raw) fromSession = true;
+      } catch (_) {}
+      if (!raw) {
+        raw = localStorage.getItem(STORAGE_AI_KEY);
+      }
+      if (raw) {
+        const data = JSON.parse(raw);
+        if (data && typeof data === 'object') {
+          state.coachAiLocal = {
+            apiKey: typeof data.apiKey === 'string' ? data.apiKey.trim().slice(0, 256) : '',
+            model: typeof data.model === 'string' ? data.model.trim().slice(0, 80) : '',
+            baseUrl: typeof data.baseUrl === 'string' ? data.baseUrl.trim().slice(0, 240) : '',
+          };
+          state.coachAiSessionOnly = fromSession;
+        }
       }
     } catch (_) {}
     refreshCoachAiAvailability();
   }
 
-  function saveLocalAiConfig(cfg) {
+  function saveLocalAiConfig(cfg, sessionOnly) {
     state.coachAiLocal = {
       apiKey: (cfg && cfg.apiKey ? String(cfg.apiKey) : '').trim().slice(0, 256),
       model: (cfg && cfg.model ? String(cfg.model) : '').trim().slice(0, 80),
       baseUrl: (cfg && cfg.baseUrl ? String(cfg.baseUrl) : '').trim().slice(0, 240),
     };
+    state.coachAiSessionOnly = Boolean(sessionOnly);
+    const hasAny = Boolean(state.coachAiLocal.apiKey || state.coachAiLocal.model || state.coachAiLocal.baseUrl);
     try {
-      if (state.coachAiLocal.apiKey || state.coachAiLocal.model || state.coachAiLocal.baseUrl) {
-        localStorage.setItem(STORAGE_AI_KEY, JSON.stringify(state.coachAiLocal));
-      } else {
-        localStorage.removeItem(STORAGE_AI_KEY);
-      }
+      localStorage.removeItem(STORAGE_AI_KEY);
     } catch (_) {}
+    try {
+      sessionStorage.removeItem(STORAGE_AI_KEY);
+    } catch (_) {}
+    if (hasAny) {
+      try {
+        const target = state.coachAiSessionOnly ? sessionStorage : localStorage;
+        target.setItem(STORAGE_AI_KEY, JSON.stringify(state.coachAiLocal));
+      } catch (_) {}
+    }
     state.coachAiBackoffUntil = 0;
     refreshCoachAiAvailability();
   }
@@ -1320,7 +1530,7 @@
     refreshCoachAiAvailability();
   }
 
-  async function directOpenAIFallback(mode, context, question, cfg, signal) {
+  async function directOpenAIFallback(mode, context, question, cfg, signal, chatHistory) {
     const baseUrl = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const model = cfg.model || 'gpt-4o-mini';
     const langNames = {
@@ -1340,6 +1550,10 @@
       mode === 'test'
         ? 'Connection check: say hello!'
         : `Mode: ${mode}${question ? ` | Question: ${question}` : ''}\nFacts:\n${JSON.stringify(context)}`;
+    const prior =
+      mode === 'ask' && Array.isArray(chatHistory)
+        ? chatHistory.slice(-6).map((m) => ({ role: m.role, content: m.text }))
+        : [];
     const resp = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -1348,12 +1562,9 @@
       },
       body: JSON.stringify({
         model,
-        messages: [
-          { role: 'system', content: sys },
-          { role: 'user', content: usr },
-        ],
+        messages: [{ role: 'system', content: sys }, ...prior, { role: 'user', content: usr }],
         temperature: mode === 'ask' ? 0.45 : 0.65,
-        max_tokens: mode === 'ask' ? 105 : 75,
+        max_tokens: mode === 'ask' ? 115 : 75,
       }),
       signal,
     });
@@ -1366,7 +1577,7 @@
     return { ok: true, reply, model };
   }
 
-  async function requestOpenAICoach(mode, context, question, timeoutMs, overrideCfg) {
+  async function requestOpenAICoach(mode, context, question, timeoutMs, overrideCfg, chatHistory) {
     if (!canUseCoachEndpoint()) return { ok: false, code: 'OFFLINE' };
     const activeLocal = overrideCfg || state.coachAiLocal;
     const headers = { 'Content-Type': 'application/json' };
@@ -1389,13 +1600,21 @@
           lang: state.lang,
           context,
           question: question || '',
+          chatHistory: mode === 'ask' && Array.isArray(chatHistory) ? chatHistory.slice(-6) : undefined,
         }),
         signal: controller ? controller.signal : undefined,
       });
 
       // On static-only hosts (no /api/coach serverless route), fall back directly to OpenAI-compatible API when BYOK key is set
       if (resp.status === 404 && activeLocal && activeLocal.apiKey) {
-        const direct = await directOpenAIFallback(mode, context, question, activeLocal, controller ? controller.signal : undefined);
+        const direct = await directOpenAIFallback(
+          mode,
+          context,
+          question,
+          activeLocal,
+          controller ? controller.signal : undefined,
+          chatHistory
+        );
         clearTimeout(timer);
         return direct;
       }
@@ -1448,10 +1667,13 @@
     }
     if (dom.aiModelInput) dom.aiModelInput.value = state.coachAiLocal.model || '';
     if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = state.coachAiLocal.baseUrl || '';
+    if (dom.aiSessionOnly) dom.aiSessionOnly.checked = Boolean(state.coachAiSessionOnly);
 
     if (state.coachAiLocal.apiKey) {
       setAiSettingsStatus(
-        t('aiStatusLocalSaved', { model: state.coachAiLocal.model || 'gpt-4o-mini' }),
+        t(state.coachAiSessionOnly ? 'aiStatusSessionSaved' : 'aiStatusLocalSaved', {
+          model: state.coachAiLocal.model || 'gpt-4o-mini',
+        }),
         'ok'
       );
     } else if (state.coachAiServerEnabled) {
@@ -1506,12 +1728,13 @@
 
   function handleSaveAiSettings() {
     const cfg = readAiSettingsInputs();
+    const sessionOnly = Boolean(dom.aiSessionOnly && dom.aiSessionOnly.checked);
     if (cfg.baseUrl && !/^https:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/i.test(cfg.baseUrl)) {
       setAiSettingsStatus(t('aiErrBaseUrl'), 'err');
       if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.focus();
       return;
     }
-    saveLocalAiConfig(cfg);
+    saveLocalAiConfig(cfg, sessionOnly);
     closeAiSettingsModal();
     if (cfg.apiKey) {
       showToast(t('toastAiSaved'), 'ok');
@@ -1522,10 +1745,11 @@
   }
 
   function handleClearAiSettings() {
-    saveLocalAiConfig({ apiKey: '', model: '', baseUrl: '' });
+    saveLocalAiConfig({ apiKey: '', model: '', baseUrl: '' }, false);
     if (dom.aiKeyInput) dom.aiKeyInput.value = '';
     if (dom.aiModelInput) dom.aiModelInput.value = '';
     if (dom.aiBaseUrlInput) dom.aiBaseUrlInput.value = '';
+    if (dom.aiSessionOnly) dom.aiSessionOnly.checked = false;
     setAiSettingsStatus(t('aiStatusNotSet'), '');
     showToast(t('toastAiCleared'));
     renderCoachCard(false, false);
@@ -1652,6 +1876,49 @@
     }
   }
 
+  function clearCoachVisuals() {
+    state.coachVisuals = { arrows: [], squares: [] };
+    renderBoardArrows();
+  }
+
+  function applyCoachReplyVisuals(replyText, candidateMoves) {
+    if (!state.coachEnabled || typeof ChessCoach === 'undefined' || !ChessCoach.extractBoardVisualsFromReply) {
+      return;
+    }
+    state.coachVisuals = ChessCoach.extractBoardVisualsFromReply(state.engine, replyText, {
+      candidateMoves: candidateMoves || [],
+    });
+    renderBoardArrows();
+  }
+
+  function sfScoreToCp(scoreType, scoreValue) {
+    if (scoreType === 'mate') {
+      return scoreValue > 0 ? 99000 - Math.abs(scoreValue) * 10 : -99000 + Math.abs(scoreValue) * 10;
+    }
+    return Number(scoreValue) || 0;
+  }
+
+  function preAnalyzeForCoach() {
+    if (!state.coachEnabled || state.aiThinking || isReviewingHistory()) return;
+    if (state.mode !== 'ai' && state.mode !== 'teach') return;
+    if (state.engine.turn !== state.humanColor || state.engine.getGameStatus().isOver) return;
+    if (typeof ChessStockfish === 'undefined' || ChessStockfish.getStatus() !== 'ready') return;
+    const fen = state.engine.toFEN();
+    if (state.sfEvalCache.fen === fen && state.sfEvalCache.cp !== null) return;
+    const snap = state.engine.clone();
+    ChessStockfish.analyzePosition(snap, { profile: 'coachEval' })
+      .then((res) => {
+        if (!res || !Array.isArray(res.candidates) || res.candidates.length === 0) return;
+        const top = res.candidates[0];
+        state.sfEvalCache = {
+          fen,
+          cp: sfScoreToCp(top.scoreType, top.scoreValue),
+          bestMove: top.move || null,
+        };
+      })
+      .catch(() => {});
+  }
+
   function clearCoachEval() {
     cancelCoachVoiceRecording();
     state.coachToken++;
@@ -1659,6 +1926,10 @@
     state.coachEval = null;
     state.coachCustomReply = null;
     state.coachAiThinking = false;
+    state.coachChatHistory = [];
+    state.coachVisuals = { arrows: [], squares: [] };
+    state.sfEvalCache = { fen: '', cp: null, bestMove: null };
+    renderBoardArrows();
     stopCoachSpeech();
   }
 
@@ -1717,6 +1988,7 @@
         if (res.ok && res.reply) {
           ev.aiComment = res.reply;
           ev.aiLang = state.lang;
+          applyCoachReplyVisuals(res.reply);
           renderCoachCard(false, true);
         } else {
           if (res.code === 'UPSTREAM_ERROR' || res.code === 'NETWORK_ERROR') {
@@ -1769,6 +2041,7 @@
         : {};
 
     // Enrich OpenAI Q&A context with Stockfish 19 MultiPV-3 analysis when ready & not busy with an AI turn
+    let sfCandidatesForVisuals = [];
     if (
       !state.aiThinking &&
       !state.engine.getGameStatus().isOver &&
@@ -1779,6 +2052,7 @@
         const sfAnalysis = await ChessStockfish.analyzePosition(state.engine.clone(), { profile: 'analyze' });
         if (resetToken !== state.coachToken || seq !== state.coachAiSeq) return;
         if (sfAnalysis && Array.isArray(sfAnalysis.candidates) && sfAnalysis.candidates.length > 0) {
+          sfCandidatesForVisuals = sfAnalysis.candidates;
           ctx.topMoves = sfAnalysis.candidates
             .map((c) => ChessStockfish.formatCandidateForLLM(c))
             .filter(Boolean);
@@ -1786,17 +2060,23 @@
       } catch (_) {}
     }
 
-    const res = await requestOpenAICoach('ask', ctx, question, 11000);
+    const res = await requestOpenAICoach('ask', ctx, question, 11000, null, state.coachChatHistory);
     if (resetToken !== state.coachToken || seq !== state.coachAiSeq || !state.coachEnabled) return;
 
     state.coachAiThinking = false;
     if (res.ok && res.reply) {
+      state.coachChatHistory.push({ role: 'user', text: question });
+      state.coachChatHistory.push({ role: 'assistant', text: res.reply });
+      if (state.coachChatHistory.length > 6) {
+        state.coachChatHistory = state.coachChatHistory.slice(-6);
+      }
       state.coachCustomReply = {
         text: res.reply,
         tier: 'good',
         badgeText: t('coachBadge_aiAnswer'),
         interrupt: true,
       };
+      applyCoachReplyVisuals(res.reply, sfCandidatesForVisuals);
       renderCoachCard(true, true);
     } else if (res.code === 'NOT_CONFIGURED') {
       state.coachCustomReply = {
@@ -2366,12 +2646,29 @@
     });
   }
 
+  function clampTopPopoverToViewport(panel) {
+    if (!panel || panel.classList.contains('hidden')) return;
+    panel.style.marginLeft = '';
+    requestAnimationFrame(() => {
+      if (panel.classList.contains('hidden')) return;
+      const rect = panel.getBoundingClientRect();
+      const pad = 10;
+      let shift = 0;
+      if (rect.left < pad) shift = pad - rect.left;
+      else if (rect.right > window.innerWidth - pad) shift = window.innerWidth - pad - rect.right;
+      if (shift !== 0) {
+        panel.style.marginLeft = `${Math.round(shift)}px`;
+      }
+    });
+  }
+
   function toggleTopPopover(btn, panel) {
     if (!btn || !panel || btn.disabled) return;
     const willOpen = panel.classList.contains('hidden');
     closeAllTopPopovers(willOpen ? panel : null);
     panel.classList.toggle('hidden', !willOpen);
     btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    if (willOpen) clampTopPopoverToViewport(panel);
   }
 
   function hasOpenTopPopover() {
@@ -2630,8 +2927,13 @@
     if (!legalCheck) return false;
 
     const executeAfterAnim = () => {
+      const beforeFen = state.engine.toFEN();
       const rec = state.engine.makeMove(fromRow, fromCol, toRow, toCol, promotion);
       if (!rec) return;
+      rec._beforeFen = beforeFen;
+
+      state.reviewPly = null;
+      state.coachVisuals = { arrows: [], squares: [] };
 
       if (state.mode === 'lan') {
         state.lan.overdueMs = 0;
@@ -2691,6 +2993,7 @@
         }
       } else {
         maybeTriggerAI();
+        preAnalyzeForCoach();
       }
     };
 
@@ -2747,6 +3050,44 @@
             runFallback();
             return;
           }
+          // Reconcile human's just-played move badge with Stockfish 19's real score when cached
+          try {
+            const lastRec =
+              state.engine.history.length > 0
+                ? state.engine.history[state.engine.history.length - 1]
+                : null;
+            if (
+              state.coachEnabled &&
+              state.coachEval &&
+              lastRec &&
+              lastRec.color === state.humanColor &&
+              state.coachEval.moveIndex === state.engine.history.length &&
+              lastRec._beforeFen &&
+              state.sfEvalCache.fen === lastRec._beforeFen &&
+              state.sfEvalCache.cp !== null &&
+              (res.depth || 0) >= 6
+            ) {
+              const afterPlayedCp = -sfScoreToCp(res.scoreType, res.scoreValue);
+              const unified = ChessCoach.evaluateMove(state.engine.clone(), lastRec, {
+                perspectiveColor: state.humanColor,
+                stockfishEval: {
+                  beforeBestCp: state.sfEvalCache.cp,
+                  beforeBestMove: state.sfEvalCache.bestMove,
+                  afterPlayedCp,
+                },
+              });
+              if (unified && unified.tier !== state.coachEval.tier) {
+                if (state.coachEval.aiComment) {
+                  unified.aiComment = state.coachEval.aiComment;
+                  unified.aiLang = state.coachEval.aiLang;
+                }
+                state.coachEval = unified;
+                renderBoard();
+                renderCoachCard(false, false);
+              }
+            }
+          } catch (_) {}
+
           const waitLeft = Math.max(0, minDelay - (Date.now() - startedAt));
           setTimeout(() => applyChosenMove(res.move), waitLeft);
         })
@@ -3069,6 +3410,7 @@
     state.hintMove = null;
     state.pendingPromotion = null;
     state.gameOverShown = false;
+    state.reviewPly = null;
     clearCoachEval();
     resetClocks(state.timeMinutes);
 
@@ -3103,6 +3445,7 @@
     state.teachSafetyMap = null;
     state.hintMove = null;
     state.gameOverShown = false;
+    state.reviewPly = null;
     clearCoachEval();
     dom.gameoverModal.classList.add('hidden');
 
@@ -3126,6 +3469,7 @@
     ensureClockRunning();
     saveGameState();
     renderAll();
+    preAnalyzeForCoach();
   }
 
   async function handleHint() {
@@ -5338,8 +5682,53 @@
       if (e.target === dom.confirmModal) closeConfirmModal();
     });
 
-    // Keyboard shortcuts (Escape closes secondary modals & popovers)
+    // Interactive move history click-to-replay + replay toolbar + copy PGN
+    if (dom.moveHistory) {
+      dom.moveHistory.addEventListener('click', (e) => {
+        const cell = e.target.closest('.history-cell[data-ply]');
+        if (!cell) return;
+        const ply = parseInt(cell.dataset.ply, 10);
+        if (!Number.isNaN(ply)) setReviewPly(ply);
+      });
+    }
+    if (dom.btnReplayStart) dom.btnReplayStart.addEventListener('click', () => setReviewPly(0));
+    if (dom.btnReplayPrev) {
+      dom.btnReplayPrev.addEventListener('click', () => {
+        const cur = isReviewingHistory() ? state.reviewPly : state.engine.history.length;
+        setReviewPly(Math.max(0, cur - 1));
+      });
+    }
+    if (dom.btnReplayNext) {
+      dom.btnReplayNext.addEventListener('click', () => {
+        if (!isReviewingHistory()) return;
+        setReviewPly(state.reviewPly + 1);
+      });
+    }
+    if (dom.btnReplayLive) dom.btnReplayLive.addEventListener('click', () => setReviewPly(null));
+    if (dom.replayStatusPill) dom.replayStatusPill.addEventListener('click', () => setReviewPly(null));
+    if (dom.btnCopyPgn) {
+      dom.btnCopyPgn.addEventListener('click', () => {
+        if (state.engine.history.length === 0 || typeof ChessCoach === 'undefined' || !ChessCoach.exportPGN) return;
+        const pgn = ChessCoach.exportPGN(state.engine, {
+          white: getDisplayName('w'),
+          black: getDisplayName('b'),
+        });
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard
+            .writeText(pgn)
+            .then(() => showToast(t('toastPgnCopied'), 'ok'))
+            .catch(() => copyText(pgn));
+        } else {
+          copyText(pgn);
+        }
+      });
+    }
+
+    // Keyboard shortcuts (Escape closes popovers/modals/replay; ←/→ step through move history)
     window.addEventListener('keydown', (e) => {
+      const tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
+
       if (e.key === 'Escape') {
         if (hasOpenTopPopover()) closeAllTopPopovers();
         else if (!dom.confirmModal.classList.contains('hidden')) closeConfirmModal();
@@ -5351,7 +5740,37 @@
           state.pendingPromotion = null;
           dom.promoModal.classList.add('hidden');
           renderBoard();
+        } else if (isReviewingHistory()) {
+          setReviewPly(null);
         }
+        return;
+      }
+
+      if (typing || state.engine.history.length === 0) return;
+      const anyModalOpen = [
+        dom.confirmModal,
+        dom.aiSettingsModal,
+        dom.lanModal,
+        dom.guideModal,
+        dom.gameoverModal,
+        dom.promoModal,
+        dom.requestModal,
+      ].some((m) => m && !m.classList.contains('hidden'));
+      if (anyModalOpen) return;
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const cur = isReviewingHistory() ? state.reviewPly : state.engine.history.length;
+        setReviewPly(Math.max(0, cur - 1));
+      } else if (e.key === 'ArrowRight' && isReviewingHistory()) {
+        e.preventDefault();
+        setReviewPly(state.reviewPly + 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setReviewPly(0);
+      } else if (e.key === 'End' && isReviewingHistory()) {
+        e.preventDefault();
+        setReviewPly(null);
       }
     });
   }
@@ -5360,6 +5779,7 @@
     cancelCoachVoiceRecording();
     stopCoachSpeech();
     state.coachCustomReply = null;
+    state.coachChatHistory = [];
     state.lang = ChessI18n.setLang(lang);
     populateGuideModal();
     renderAll();

@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+// Stub external Vercel / msedge-tts packages so API unit tests run zero-install offline
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@vercel/functions') {
+      return { shortCircuit: true, url: 'data:text/javascript,export function metric(){}' };
+    }
+    if (specifier === 'msedge-tts') {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,export const OUTPUT_FORMAT={AUDIO_24KHZ_48KBITRATE_MONO_MP3:"mp3"};export class MsEdgeTTS{close(){}}',
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const sec = await import('../api/_security.mjs');
+const coach = await import('../api/coach.mjs');
+const stt = await import('../api/stt.mjs');
+const tts = await import('../api/tts.mjs');
+
+// 1. Security helper: SSRF URL checks
+assert.equal(sec.isSafeHttpsBaseUrl('https://api.openai.com/v1/'), 'https://api.openai.com/v1');
+assert.equal(sec.isSafeHttpsBaseUrl('http://api.openai.com/v1'), null);
+assert.equal(sec.isSafeHttpsBaseUrl('https://127.0.0.1/v1'), null);
+assert.equal(sec.isSafeHttpsBaseUrl('https://169.254.169.254/latest'), null);
+assert.equal(sec.isSafeHttpsBaseUrl('https://localhost/v1'), null);
+
+// 2. Cross-origin protection (Origin mismatch + Sec-Fetch-Site: cross-site -> 403)
+for (const [name, handler] of [
+  ['coach', coach.POST],
+  ['stt', stt.POST],
+  ['tts', tts.GET],
+]) {
+  const crossOriginReq = new Request('https://chess.iduqian.com/api/' + name, {
+    method: name === 'tts' ? 'GET' : 'POST',
+    headers: {
+      host: 'chess.iduqian.com',
+      origin: 'https://evil.example.com',
+    },
+  });
+  const res = await handler(crossOriginReq);
+  assert.equal(res.status, 403, `${name} must reject cross-origin requests`);
+  const body = await res.json();
+  assert.equal(body.code, 'FORBIDDEN_ORIGIN');
+
+  const crossSiteReq = new Request('https://chess.iduqian.com/api/' + name, {
+    method: name === 'tts' ? 'GET' : 'POST',
+    headers: {
+      host: 'chess.iduqian.com',
+      'sec-fetch-site': 'cross-site',
+    },
+  });
+  const res2 = await handler(crossSiteReq);
+  assert.equal(res2.status, 403, `${name} must reject sec-fetch-site: cross-site`);
+}
+
+// 3. /api/coach capability probe, missing key, SSRF guard
+{
+  const g = await coach.GET();
+  assert.equal(g.status, 200);
+  const gj = await g.json();
+  assert.equal(gj.byokSupported, true);
+
+  const noKey = await coach.POST(
+    new Request('https://chess.iduqian.com/api/coach', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', host: 'chess.iduqian.com', origin: 'https://chess.iduqian.com' },
+      body: JSON.stringify({ mode: 'ask', lang: 'zh', question: '下一步走哪？', chatHistory: [{ role: 'user', text: '上一句' }] }),
+    })
+  );
+  assert.equal(noKey.status, 503);
+
+  const badBase = await coach.POST(
+    new Request('https://chess.iduqian.com/api/coach', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        host: 'chess.iduqian.com',
+        'x-openai-api-key': 'sk-test',
+        'x-openai-base-url': 'https://10.0.0.1/v1',
+      },
+      body: JSON.stringify({ mode: 'test', lang: 'zh' }),
+    })
+  );
+  assert.equal(badBase.status, 400);
+}
+
+// 4. /api/stt capability probe, missing key, short audio, oversized audio
+{
+  const g = await stt.GET();
+  assert.equal(g.status, 200);
+  const gj = await g.json();
+  assert.equal(gj.byokSupported, true);
+  assert.equal(gj.fallbackModel, 'whisper-1');
+
+  const shortAudio = await stt.POST(
+    new Request('https://chess.iduqian.com/api/stt', {
+      method: 'POST',
+      headers: { 'content-type': 'audio/webm', 'x-openai-api-key': 'sk-test', host: 'chess.iduqian.com' },
+      body: new Uint8Array(100),
+    })
+  );
+  assert.equal(shortAudio.status, 400);
+
+  const bigAudio = await stt.POST(
+    new Request('https://chess.iduqian.com/api/stt', {
+      method: 'POST',
+      headers: {
+        'content-type': 'audio/webm',
+        'x-openai-api-key': 'sk-test',
+        'content-length': String(5 * 1024 * 1024),
+        host: 'chess.iduqian.com',
+      },
+      body: new Uint8Array(1000),
+    })
+  );
+  assert.equal(bigAudio.status, 413);
+}
+
+// 5. Burst rate limiter verification
+{
+  sec.resetBurstLimitsForTest();
+  const makeReq = () =>
+    new Request('https://chess.iduqian.com/api/coach', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '203.0.113.9' },
+    });
+  assert.equal(sec.checkBurstLimit(makeReq(), 'test', 2, 60000), null);
+  assert.equal(sec.checkBurstLimit(makeReq(), 'test', 2, 60000), null);
+  const limited = sec.checkBurstLimit(makeReq(), 'test', 2, 60000);
+  assert.ok(limited && limited.status === 429);
+  sec.resetBurstLimitsForTest();
+}
+
+console.log('PASS tests/api.test.mjs (SSRF, same-origin, burst limit, /api/coach, /api/stt, /api/tts)');

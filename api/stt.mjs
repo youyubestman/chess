@@ -1,4 +1,5 @@
 import { metric } from '@vercel/functions';
+import { checkBurstLimit, enforceSameOrigin, isSafeHttpsBaseUrl } from './_security.mjs';
 
 export const maxDuration = 25;
 
@@ -31,32 +32,6 @@ const MIME_EXT_MAP = {
   'audio/x-wav': 'wav',
   'audio/flac': 'flac',
 };
-
-function isSafeHttpsBaseUrl(raw) {
-  if (!raw || typeof raw !== 'string') return null;
-  let parsed;
-  try {
-    parsed = new URL(raw.trim());
-  } catch (_) {
-    return null;
-  }
-  if (parsed.protocol !== 'https:') return null;
-  if (parsed.username || parsed.password) return null;
-  const host = (parsed.hostname || '').toLowerCase();
-  if (!host || !host.includes('.')) return null;
-  if (
-    host === 'localhost' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.localhost')
-  ) {
-    return null;
-  }
-  if (/^[\d.]+$/.test(host) || host.includes(':')) {
-    return null;
-  }
-  return parsed.toString().replace(/\/+$/, '');
-}
 
 function getServerConfig() {
   const apiKey = (process.env.OPENAI_API_KEY || '').trim();
@@ -154,6 +129,11 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  const originErr = enforceSameOrigin(request);
+  if (originErr) return originErr;
+  const rateErr = checkBurstLimit(request, 'stt', 24, 60000);
+  if (rateErr) return rateErr;
+
   const startedAt = performance.now();
   const cfg = resolveRequestConfig(request);
 

@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "scripts": {
+    "test": "node tests/run_all.js"
+  },
   "dependencies": {
     "@vercel/functions": "^3.9.0",
     "msedge-tts": "^2.1.1"

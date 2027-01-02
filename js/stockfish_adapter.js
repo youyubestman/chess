@@ -91,6 +91,7 @@
     hard: buildEloProfile(PRESET_ELO.hard),
     hint: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 12, movetime: 520, multiPV: 3, lowElo: null },
     analyze: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 11, movetime: 380, multiPV: 3, lowElo: null },
+    coachEval: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 9, movetime: 180, multiPV: 2, lowElo: null },
   };
 
   let worker = null;

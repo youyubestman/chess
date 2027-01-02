@@ -172,10 +172,31 @@
         moveRecord.promotion || 'q'
       );
     }
-    const playedScore = quickEvalAfterMove(afterClone, mover, 1);
+    const sfEval = opts.stockfishEval && typeof opts.stockfishEval === 'object' ? opts.stockfishEval : null;
+    let playedScore;
+    let bestMove;
+    let bestScore;
 
-    // 2. Evaluate best alternative before this move
-    const { bestMove, bestScore } = findBestMoveFast(before);
+    if (
+      sfEval &&
+      Number.isFinite(sfEval.beforeBestCp) &&
+      Number.isFinite(sfEval.afterPlayedCp)
+    ) {
+      // Unified Stockfish 19 scoring (eliminates shallow JS vs Stockfish discrepancies!)
+      playedScore = sfEval.afterPlayedCp;
+      bestScore = sfEval.beforeBestCp;
+      bestMove = sfEval.beforeBestMove || null;
+      if (!bestMove) {
+        bestMove = findBestMoveFast(before).bestMove;
+      }
+    } else {
+      // Fast local fallback when Stockfish WASM is still loading or unavailable
+      playedScore = quickEvalAfterMove(afterClone, mover, 1);
+      const fastBest = findBestMoveFast(before);
+      bestMove = fastBest.bestMove;
+      bestScore = fastBest.bestScore;
+    }
+
     const loss = Math.max(0, bestScore - playedScore);
     const playedBest = sameMoveCoords(moveRecord, bestMove);
     const pType = moveRecord.piece.type;
@@ -721,11 +742,228 @@
     return result;
   }
 
+  const COORD_FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
+  function parseSquareCoord(str) {
+    if (typeof str !== 'string' || str.length !== 2) return null;
+    const col = COORD_FILES.indexOf(str[0].toLowerCase());
+    const rank = parseInt(str[1], 10);
+    if (col < 0 || Number.isNaN(rank) || rank < 1 || rank > 8) return null;
+    return { row: 8 - rank, col };
+  }
+
+  function sameCoord(a, b) {
+    return Boolean(a && b && a.row === b.row && a.col === b.col);
+  }
+
+  /**
+   * Extracts validated board arrows & danger/focus square highlights from an AI Coach reply.
+   * Cross-checked against real legal moves and board state so bogus coordinates are never drawn.
+   */
+  function extractBoardVisualsFromReply(engine, replyText, options) {
+    const arrows = [];
+    const squares = [];
+    if (!engine || typeof replyText !== 'string' || !replyText.trim()) {
+      return { arrows, squares };
+    }
+
+    const opts = options || {};
+    const text = replyText;
+    const legalNow = engine.getAllLegalMoves(engine.turn);
+    const candidateMoves = Array.isArray(opts.candidateMoves) ? opts.candidateMoves : [];
+    const seenArrows = new Set();
+    const seenSquares = new Set();
+
+    function pushArrow(from, to, tone) {
+      if (!from || !to || sameCoord(from, to) || arrows.length >= 2) return;
+      const key = `${from.row},${from.col}-${to.row},${to.col}`;
+      if (seenArrows.has(key)) return;
+      seenArrows.add(key);
+      arrows.push({ from, to, tone: tone || 'good' });
+    }
+
+    function pushSquare(sq, tone) {
+      if (!sq || squares.length >= 3) return;
+      const key = `${sq.row},${sq.col}`;
+      if (seenSquares.has(key)) return;
+      seenSquares.add(key);
+      squares.push({ row: sq.row, col: sq.col, tone: tone || 'focus' });
+    }
+
+    // 1. Explicit castling mentions (O-O / O-O-O)
+    if (/\bO-O-O\b|0-0-0/i.test(text)) {
+      const m = legalNow.find((x) => x.isCastle === 'Q');
+      if (m) pushArrow(m.from, m.to, 'good');
+    } else if (/\bO-O\b|0-0/i.test(text)) {
+      const m = legalNow.find((x) => x.isCastle === 'K');
+      if (m) pushArrow(m.from, m.to, 'good');
+    }
+
+    // 2. Explicit coordinate pairs: e2 -> e4, e2→e4, e2-e4, e2 to e4, e2到e4, e2からe4
+    const pairRe = /\b([a-h][1-8])\s*(?:->|→|—|-|to|到|から|vers|nach|a)\s*([a-h][1-8])\b/gi;
+    let mPair;
+    while ((mPair = pairRe.exec(text)) !== null) {
+      const from = parseSquareCoord(mPair[1]);
+      const to = parseSquareCoord(mPair[2]);
+      if (!from || !to) continue;
+      const isLegal = legalNow.some((m) => sameCoord(m.from, from) && sameCoord(m.to, to));
+      const pieceAtFrom = engine.getPiece(from.row, from.col);
+      if (isLegal) {
+        pushArrow(from, to, 'good');
+      } else if (pieceAtFrom) {
+        // Opponent threat arrow (e.g. opponent Rook/Queen attacking our square)
+        const tone = pieceAtFrom.color !== engine.turn ? 'danger' : 'good';
+        pushArrow(from, to, tone);
+      }
+    }
+
+    // 3. Collect single mentioned squares (e.g. Nf3, 马 f3, c3, f7)
+    const mentionedSquares = [];
+    const singleRe = /(?<![a-z0-9])(?:([KQRBN])x?)?([a-h][1-8])(?![a-z0-9])/gi;
+    let mSq;
+    while ((mSq = singleRe.exec(text)) !== null) {
+      const pieceLetter = mSq[1] ? mSq[1].toLowerCase() : null;
+      const coord = parseSquareCoord(mSq[2]);
+      if (coord) mentionedSquares.push({ coord, pieceLetter });
+    }
+
+    const endpointSet = new Set();
+    arrows.forEach((a) => {
+      endpointSet.add(`${a.from.row},${a.from.col}`);
+      endpointSet.add(`${a.to.row},${a.to.col}`);
+    });
+
+    // Try matching mentioned destination square to a Stockfish topMove or unique legal move
+    for (let i = 0; i < mentionedSquares.length; i++) {
+      const { coord, pieceLetter } = mentionedSquares[i];
+      const key = `${coord.row},${coord.col}`;
+      if (endpointSet.has(key)) continue;
+
+      if (arrows.length < 2) {
+        const fromTop = candidateMoves.find(
+          (cm) =>
+            cm &&
+            cm.move &&
+            sameCoord(cm.move.to, coord) &&
+            (!pieceLetter || cm.move.piece.type === pieceLetter)
+        );
+        if (fromTop) {
+          pushArrow(fromTop.move.from, fromTop.move.to, 'good');
+          endpointSet.add(`${fromTop.move.from.row},${fromTop.move.from.col}`);
+          endpointSet.add(key);
+          continue;
+        }
+        if (pieceLetter) {
+          const matchingLegal = legalNow.filter(
+            (lm) => lm.piece.type === pieceLetter && sameCoord(lm.to, coord)
+          );
+          if (matchingLegal.length === 1) {
+            pushArrow(matchingLegal[0].from, matchingLegal[0].to, 'good');
+            endpointSet.add(`${matchingLegal[0].from.row},${matchingLegal[0].from.col}`);
+            endpointSet.add(key);
+            continue;
+          }
+        }
+      }
+
+      // Otherwise highlight as a danger or focus square
+      const occ = engine.getPiece(coord.row, coord.col);
+      const dangerKeywords = /危险|被吃|悬空|牵制|将军|威胁|盯|hang|pin|danger|threat|check|attack|危険|狙/i;
+      const tone = occ && dangerKeywords.test(text) ? 'danger' : 'focus';
+      pushSquare(coord, tone);
+    }
+
+    return { arrows, squares };
+  }
+
+  function moveToSAN(beforeEngine, rec) {
+    if (!rec) return '';
+    let san = '';
+    if (rec.isCastle === 'K') {
+      san = 'O-O';
+    } else if (rec.isCastle === 'Q') {
+      san = 'O-O-O';
+    } else {
+      const toStr = COORD_FILES[rec.to.col] + String(8 - rec.to.row);
+      const fromFile = COORD_FILES[rec.from.col];
+      const fromRank = String(8 - rec.from.row);
+      const pType = rec.piece.type;
+      if (pType === 'p') {
+        if (rec.captured) san += `${fromFile}x`;
+        san += toStr;
+      } else {
+        san += pType.toUpperCase();
+        if (beforeEngine) {
+          const peers = beforeEngine
+            .getAllLegalMoves(rec.color)
+            .filter(
+              (m) =>
+                m.piece.type === pType &&
+                m.to.row === rec.to.row &&
+                m.to.col === rec.to.col &&
+                (m.from.row !== rec.from.row || m.from.col !== rec.from.col)
+            );
+          if (peers.length > 0) {
+            const sameFile = peers.some((m) => m.from.col === rec.from.col);
+            const sameRank = peers.some((m) => m.from.row === rec.from.row);
+            if (!sameFile) san += fromFile;
+            else if (!sameRank) san += fromRank;
+            else san += fromFile + fromRank;
+          }
+        }
+        if (rec.captured) san += 'x';
+        san += toStr;
+      }
+      if (rec.promotion) san += `=${rec.promotion.toUpperCase()}`;
+    }
+    if (rec.givesCheckmate) san += '#';
+    else if (rec.givesCheck) san += '+';
+    return san;
+  }
+
+  function exportPGN(engine, meta) {
+    if (!engine) return '';
+    const info = meta || {};
+    const status = engine.getGameStatus();
+    let result = '*';
+    if (status.isOver) {
+      if (status.winner === 'w') result = '1-0';
+      else if (status.winner === 'b') result = '0-1';
+      else result = '1/2-1/2';
+    }
+    const now = new Date();
+    const dateStr = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(now.getDate()).padStart(2, '0')}`;
+    const cleanTag = (v, fb) => String(v || fb).replace(/["\r\n]+/g, ' ').trim();
+    const headers = [
+      `[Event "${cleanTag(info.event, 'Family Chess')}"]`,
+      `[Site "https://chess.iduqian.com"]`,
+      `[Date "${dateStr}"]`,
+      `[White "${cleanTag(info.white, 'White')}"]`,
+      `[Black "${cleanTag(info.black, 'Black')}"]`,
+      `[Result "${result}"]`,
+    ];
+
+    const replay = new global.ChessEngine();
+    const tokens = [];
+    const hist = Array.isArray(engine.history) ? engine.history : [];
+    for (let i = 0; i < hist.length; i++) {
+      const rec = hist[i];
+      const san = moveToSAN(replay, rec);
+      if (i % 2 === 0) tokens.push(`${Math.floor(i / 2) + 1}. ${san}`);
+      else tokens.push(san);
+      replay.makeMove(rec.from.row, rec.from.col, rec.to.row, rec.to.col, rec.promotion || null);
+    }
+    tokens.push(result);
+    return `${headers.join('\n')}\n\n${tokens.join(' ')}\n`;
+  }
+
   const ChessCoach = {
     evaluateMove,
     pickFreshSeed,
     classifyTargetsForSquare,
     buildLLMContext,
+    extractBoardVisualsFromReply,
+    exportPGN,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
