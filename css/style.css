@@ -3884,7 +3884,14 @@ body.hide-zh-labels .piece-zh-tag {
   }
 
   .top-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 5px;
+  }
+
+  #theme-picker-label {
+    display: none;
   }
 
   .top-game-bar {
