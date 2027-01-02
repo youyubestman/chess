@@ -92,6 +92,7 @@
     hint: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 12, movetime: 520, multiPV: 3, lowElo: null },
     analyze: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 11, movetime: 380, multiPV: 3, lowElo: null },
     coachEval: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 9, movetime: 180, multiPV: 2, lowElo: null },
+    gameReview: { limitStrength: false, elo: SF_NATIVE_ELO_MAX, skill: 20, depth: 8, movetime: 55, multiPV: 1, lowElo: null },
   };
 
   let worker = null;
@@ -411,10 +412,9 @@
     return Object.assign({}, base, customProfile || {});
   }
 
-  function runSearch(engine, levelOrElo, customProfile) {
-    if (!engine) return Promise.resolve(null);
+  function runSearchByPositionCmd(positionCmd, levelOrElo, customProfile) {
+    if (!positionCmd) return Promise.resolve(null);
     const profile = resolveSearchProfile(levelOrElo, customProfile);
-    const positionCmd = buildPositionCommand(engine);
 
     return init().then((ok) => {
       if (!ok || status !== 'ready') return null;
@@ -432,6 +432,12 @@
         pumpQueue();
       });
     });
+  }
+
+  function runSearch(engine, levelOrElo, customProfile) {
+    if (!engine) return Promise.resolve(null);
+    const positionCmd = buildPositionCommand(engine);
+    return runSearchByPositionCmd(positionCmd, levelOrElo, customProfile);
   }
 
   function lineScoreCp(line) {
@@ -598,6 +604,72 @@
     };
   }
 
+  /**
+   * Sequentially evaluates a full game's position timeline (`N + 1` positions) with Stockfish 19
+   * at full strength (`UCI_LimitStrength = false`, `Skill Level = 20`, even `depth = 8`),
+   * returning a White-perspective centipawn array for `ChessCoach.computeEloFromPositionEvals`.
+   * Cancellable at any step via `opts.shouldCancel()`.
+   */
+  async function evaluateGamePositions(positions, opts) {
+    if (!Array.isArray(positions) || positions.length < 2) return null;
+    if (!isSupported()) return null;
+
+    const options = opts || {};
+    if (status !== 'ready') {
+      const ready = await Promise.race([
+        init(),
+        new Promise((resolve) => setTimeout(() => resolve(false), Number(options.initTimeoutMs) || 4500)),
+      ]);
+      if (!ready) return null;
+    }
+
+    const total = positions.length;
+    const depth = Number(options.depth) || 8;
+    const movetime = Number(options.movetime) || (total > 60 ? 38 : 55);
+    const whiteCpTimeline = new Array(total);
+
+    for (let i = 0; i < total; i++) {
+      if (typeof options.shouldCancel === 'function' && options.shouldCancel()) {
+        return null;
+      }
+      const item = positions[i];
+      const fen = typeof item === 'string' ? item : item && item.fen;
+      const terminalCp = item && typeof item === 'object' ? item.terminalCp : null;
+
+      if (terminalCp !== null && terminalCp !== undefined) {
+        whiteCpTimeline[i] = Number(terminalCp) || 0;
+      } else if (fen) {
+        const res = await runSearchByPositionCmd(`position fen ${fen}`, 'gameReview', {
+          depth,
+          movetime,
+        });
+        if (!res) return null;
+        if (typeof options.shouldCancel === 'function' && options.shouldCancel()) {
+          return null;
+        }
+        const topLine = res.lines && res.lines[0] ? res.lines[0] : null;
+        const moverCp = topLine ? lineScoreCp(topLine) : 0;
+        const turn =
+          item && typeof item === 'object' && (item.turn === 'w' || item.turn === 'b')
+            ? item.turn
+            : fen.split(/\s+/)[1] === 'b'
+              ? 'b'
+              : 'w';
+        whiteCpTimeline[i] = turn === 'w' ? moverCp : -moverCp;
+      } else {
+        whiteCpTimeline[i] = 0;
+      }
+
+      if (typeof options.onProgress === 'function') {
+        try {
+          options.onProgress(i + 1, total);
+        } catch (_) {}
+      }
+    }
+
+    return whiteCpTimeline;
+  }
+
   function formatCandidateForLLM(candidate) {
     if (!candidate || !candidate.move) return '';
     const m = candidate.move;
@@ -636,6 +708,7 @@
     cancelActiveSearch,
     findBestMove,
     analyzePosition,
+    evaluateGamePositions,
     formatCandidateForLLM,
     uciToCoords,
     uciToLegalMove,

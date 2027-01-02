@@ -3832,12 +3832,64 @@ body.hide-zh-labels .piece-zh-tag {
   text-align: left;
 }
 
+.gameover-elo-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 9px;
+}
+
 .gameover-elo-heading {
   font-size: 13px;
   font-weight: 800;
   color: var(--accent);
-  margin: 0 0 9px;
+  margin: 0;
+}
+
+.elo-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.elo-source-badge.is-sf {
+  background: linear-gradient(135deg, #dff6e8, #e9f5ff);
+  color: #146c3a;
+  border: 1px solid rgba(20, 108, 58, 0.28);
+}
+
+.elo-source-badge.is-fast {
+  background: rgba(120, 110, 95, 0.11);
+  color: var(--text-sub);
+  border: 1px solid rgba(120, 110, 95, 0.18);
+}
+
+.elo-source-badge.is-calibrating {
+  background: #fff4da;
+  color: #9a5b00;
+  border: 1px solid rgba(186, 114, 0, 0.3);
+  animation: eloPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes eloPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
+}
+
+.gameover-elo-short-note {
   text-align: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  padding: 4px 0 2px;
 }
 
 .gameover-elo-grid {
@@ -4779,6 +4831,22 @@ body.hide-zh-labels .piece-zh-tag {
 .pgn-elo-tag small {
   font-weight: 700;
   color: var(--text-sub);
+}
+
+.pgn-refine-btn {
+  border-color: rgba(47, 125, 77, 0.36) !important;
+  color: #1b6f3d !important;
+  background: #eefaf2 !important;
+}
+
+.pgn-refine-btn:hover:not(:disabled) {
+  background: #dff5e7 !important;
+  border-color: rgba(47, 125, 77, 0.58) !important;
+}
+
+.pgn-refine-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
 }
 
 .pgn-classic-elo {

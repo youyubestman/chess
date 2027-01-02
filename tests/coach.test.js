@@ -95,33 +95,95 @@ const ChessStockfish = require('../js/stockfish_adapter.js');
   assert.equal(high.skill, 20);
 }
 
-// 7. Game-end & record Elo performance estimation (calibration + speed)
+// 7. Game-end & record Elo performance estimation (v2 Win%-Loss + Opponent Anchoring + SF19 pipeline)
 {
   const ChessPGNLibrary = require('../js/pgn_library.js');
 
-  // Fool's Mate: White blunders mate-in-1 -> low Elo; Black mates -> much higher Elo
+  assert.equal(ChessCoach.ELO_MODEL_VERSION, 2);
+  assert.equal(typeof ChessStockfish.evaluateGamePositions, 'function');
+
+  // Very short unfinished game (1. e4 e5): must NOT hallucinate an Elo rating
+  const liveShort = new global.ChessEngine();
+  liveShort.makeMove(6, 4, 4, 4);
+  liveShort.makeMove(1, 4, 3, 4);
+  const shortElo = ChessCoach.estimateGameElo(liveShort);
+  assert.equal(shortElo.version, 2);
+  assert.equal(shortElo.needsMoreMoves, true);
+  assert.equal(shortElo.white, null);
+  assert.equal(shortElo.black, null);
+  assert.equal(shortElo.plies, 2);
+
+  // Fool's Mate: White blunders mate-in-1 -> low Elo; Black mates -> realistically capped (not 2000 Master!)
   const fools = ChessPGNLibrary.parsePGN('1. f3 e5 2. g4 Qh4# 0-1');
   const foolsElo = ChessCoach.estimateGameElo(fools);
+  assert.equal(foolsElo.needsMoreMoves, false);
   assert.ok(foolsElo.white && foolsElo.black);
-  assert.ok(foolsElo.black.elo - foolsElo.white.elo >= 500, `Expected Black >> White in Fool's Mate, got W=${foolsElo.white.elo} B=${foolsElo.black.elo}`);
-  assert.ok(foolsElo.white.elo <= 1100, `White Fool's Mate Elo too high: ${foolsElo.white.elo}`);
+  assert.ok(foolsElo.white.elo <= 600, `White Fool's Mate Elo too high: ${foolsElo.white.elo}`);
+  assert.ok(foolsElo.black.elo <= 1400, `Black Fool's Mate Elo over-inflated: ${foolsElo.black.elo}`);
+  assert.ok(
+    foolsElo.black.elo - foolsElo.white.elo >= 600,
+    `Expected Black >> White in Fool's Mate, got W=${foolsElo.white.elo} B=${foolsElo.black.elo}`
+  );
 
-  // Paul Morphy Opera Game (33 plies): fast (< 150ms) and Morphy rates clearly higher than opponent
+  // Scholar's Mate: realistic short-game cap for White & low Elo for Black
+  const scholars = ChessPGNLibrary.parsePGN(ChessPGNLibrary.CLASSIC_GAMES.find((g) => g.id === 'c01_scholars_mate').pgn);
+  const scholarsElo = ChessCoach.estimateGameElo(scholars);
+  assert.ok(scholarsElo.white.elo <= 1550, `White Scholar's Mate over-inflated: ${scholarsElo.white.elo}`);
+  assert.ok(scholarsElo.black.elo <= 650, `Black Scholar's Mate too high: ${scholarsElo.black.elo}`);
+
+  // Paul Morphy Opera Game (33 plies): Morphy rates master-level and far ahead of Duke
   const opera = ChessPGNLibrary.parsePGN(ChessPGNLibrary.CLASSIC_GAMES.find((g) => g.id === 'c07_opera_game').pgn);
   const t0 = performance.now();
   const operaElo = ChessCoach.estimateGameElo(opera);
   const dt = performance.now() - t0;
-  assert.ok(dt < 300, `Opera Game Elo estimation too slow: ${Math.round(dt)}ms`);
-  assert.ok(operaElo.white.elo > operaElo.black.elo, `Expected Morphy > Duke, got W=${operaElo.white.elo} B=${operaElo.black.elo}`);
-  assert.ok(operaElo.white.elo >= 1400 && operaElo.white.elo <= 2800);
-  assert.ok(operaElo.white.accuracy >= 12 && operaElo.white.accuracy <= 99);
+  assert.ok(dt < 450, `Opera Game Elo estimation too slow: ${Math.round(dt)}ms`);
+  assert.ok(
+    operaElo.white.elo - operaElo.black.elo >= 500,
+    `Expected Morphy >> Duke, got W=${operaElo.white.elo} B=${operaElo.black.elo}`
+  );
+  assert.ok(operaElo.white.elo >= 1900 && operaElo.white.elo <= 2800, `Morphy Elo out of range: ${operaElo.white.elo}`);
 
-  // Live ChessEngine instance also works directly
-  const live = new global.ChessEngine();
-  live.makeMove(6, 4, 4, 4);
-  live.makeMove(1, 4, 3, 4);
-  const liveElo = ChessCoach.estimateGameElo(live);
-  assert.ok(liveElo.white && liveElo.black && liveElo.plies === 2);
+  // Anderssen's Immortal Game: winner Anderssen rates >= Kieseritzky
+  const immortal = ChessPGNLibrary.parsePGN(ChessPGNLibrary.CLASSIC_GAMES.find((g) => g.id === 'c09_immortal_game').pgn);
+  const immortalElo = ChessCoach.estimateGameElo(immortal);
+  assert.ok(
+    immortalElo.white.elo >= immortalElo.black.elo,
+    `Expected Anderssen >= Kieseritzky, got W=${immortalElo.white.elo} B=${immortalElo.black.elo}`
+  );
+
+  // Opponent-anchored performance rating vs 600 Elo Novice Bot
+  const winVs600 = ChessCoach.estimateGameElo(opera, { botSide: 'b', botElo: 600 });
+  assert.ok(winVs600.white.elo >= 750 && winVs600.white.elo <= 1120, `Win vs 600 bot Elo unrealistic: ${winVs600.white.elo}`);
+  assert.ok(winVs600.black.elo >= 480 && winVs600.black.elo <= 720, `600 bot Elo drifted too far: ${winVs600.black.elo}`);
+
+  const loseVs600 = ChessCoach.estimateGameElo(opera, { botSide: 'w', botElo: 600 });
+  assert.ok(loseVs600.black.elo <= 580, `Loss vs 600 bot should stay <= 580, got ${loseVs600.black.elo}`);
+  assert.ok(loseVs600.white.elo >= 480 && loseVs600.white.elo <= 720, `600 bot Elo drifted too far: ${loseVs600.white.elo}`);
+
+  // Unified Stockfish 19 timeline scorer (GM clean game vs Beginner blunder game)
+  const mkTl = (movesPerSide, winner, endedByMate) => ({
+    plies: movesPerSide * 2,
+    isOver: Boolean(winner),
+    winner,
+    endedByMate,
+    movesMeta: Array.from({ length: movesPerSide * 2 }, (_, i) => ({
+      ply: i,
+      mover: i % 2 === 0 ? 'w' : 'b',
+      wasForced: false,
+      givesCheck: false,
+      givesCheckmate: false,
+    })),
+  });
+  const gmTimeline = Array.from({ length: 41 }, (_, i) => i * 8);
+  const gmElo = ChessCoach.computeEloFromPositionEvals(gmTimeline, mkTl(20, 'w', false), { source: 'stockfish' });
+  assert.equal(gmElo.source, 'stockfish');
+  assert.ok(gmElo.white.elo >= 2450 && gmElo.white.accuracy >= 95, `GM Stockfish eval too low: ${JSON.stringify(gmElo.white)}`);
+
+  const begTimeline = [0, -180, 90, -240, 160, -300, 220, -400, 100, -450, 280, -350, 400, -200, 500, -150, 650, 200, 800, 600, 10000];
+  const begElo = ChessCoach.computeEloFromPositionEvals(begTimeline, mkTl(10, 'w', true), { source: 'stockfish' });
+  assert.equal(begElo.source, 'stockfish');
+  assert.ok(begElo.white.elo <= 650 && begElo.black.elo <= 550, `Beginner blunder game rated too high: W=${begElo.white.elo} B=${begElo.black.elo}`);
+  assert.ok(begElo.white.blunders >= 5 && begElo.black.blunders >= 5);
 }
 
-console.log('PASS tests/coach.test.js (Stockfish eval, MY-perspective, pins, arrows, PGN, Elo estimator)');
+console.log('PASS tests/coach.test.js (Stockfish eval, MY-perspective, pins, arrows, PGN, v2 calibrated Elo)');

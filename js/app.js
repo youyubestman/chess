@@ -134,6 +134,7 @@
     gameStartedAt: null,
     gameEndedAt: null,
     liveEloCache: { sig: '', data: null },
+    eloSfToken: 0,
     autoSavedGameSig: '',
     pgn: {
       records: [],
@@ -142,6 +143,9 @@
       originFilter: 'all', // 'all' | 'self' | 'external'
       classicCategory: 'all',
       classicEloCache: Object.create(null),
+      classicEloBackfillTimer: null,
+      refiningRecordId: null,
+      refineProgress: null,
       randomStyle: 'opening',
       activeId: null,
       activeTitle: '',
@@ -1238,6 +1242,7 @@
         state.reviewPly = null;
         state.gameOverShown = false;
         state.gameEndedAt = null;
+        state.eloSfToken++;
         state.autoSavedGameSig = '';
         state.selected = null;
         state.legalTargets = [];
@@ -1916,7 +1921,7 @@
     }
     if (dom.pgnActiveBanner && dom.pgnActiveTitle) {
       const liveElo = !isPuzzleActive() && total >= 2 ? computeLiveGameElo() : null;
-      const hasElo = Boolean(liveElo && liveElo.white && liveElo.black);
+      const hasElo = Boolean(liveElo && !liveElo.needsMoreMoves && liveElo.white && liveElo.black);
       const showBanner = !isPuzzleActive() && (Boolean(state.pgn.activeTitle) || hasElo);
       dom.pgnActiveBanner.classList.toggle('hidden', !showBanner);
       dom.pgnActiveBanner.classList.toggle('is-external', !isSelf);
@@ -1927,7 +1932,9 @@
         if (dom.historyEloPill) {
           dom.historyEloPill.classList.toggle('hidden', !hasElo);
           if (hasElo) {
-            dom.historyEloPill.textContent = `♔ ${liveElo.white.elo} · ♚ ${liveElo.black.elo}`;
+            const isSf = liveElo.source === 'stockfish';
+            dom.historyEloPill.textContent = `${isSf ? '⚡ ' : ''}♔ ${liveElo.white.elo} · ♚ ${liveElo.black.elo}`;
+            dom.historyEloPill.title = t(isSf ? 'eloSourceSf' : 'eloSourceFast');
           }
         }
         if (dom.btnPgnActiveEdit) {
@@ -4204,6 +4211,141 @@
     dom.promoModal.classList.remove('hidden');
   }
 
+  function renderGameOverEloPanel(elo, status, calibratingProgress) {
+    if (!dom.gameoverEloPanel) return;
+    if (!elo) {
+      dom.gameoverEloPanel.classList.add('hidden');
+      dom.gameoverEloPanel.innerHTML = '';
+      return;
+    }
+
+    if (elo.needsMoreMoves || (!elo.white && !elo.black)) {
+      dom.gameoverEloPanel.innerHTML = `
+        <div class="gameover-elo-head-row">
+          <div class="gameover-elo-heading">${escapeHtml(t('gameoverEloHeading'))}</div>
+        </div>
+        <div class="gameover-elo-short-note">${escapeHtml(t('eloNeedMoreMoves'))}</div>`;
+      dom.gameoverEloPanel.classList.remove('hidden');
+      return;
+    }
+
+    let badgeHtml = '';
+    if (calibratingProgress) {
+      badgeHtml = `<span class="elo-source-badge is-calibrating">${escapeHtml(
+        t('eloCalibratingSf', { done: calibratingProgress.done, total: calibratingProgress.total })
+      )}</span>`;
+    } else if (elo.source === 'stockfish') {
+      badgeHtml = `<span class="elo-source-badge is-sf">${escapeHtml(t('eloSourceSf'))}</span>`;
+    } else {
+      badgeHtml = `<span class="elo-source-badge is-fast">${escapeHtml(t('eloSourceFast'))}</span>`;
+    }
+
+    const renderSideCard = (side, sideData) => {
+      const ico = side === 'w' ? '♔' : '♚';
+      const name = escapeHtml(getDisplayName(side));
+      const isWinner = status && status.winner === side;
+      if (!sideData) {
+        return `
+          <div class="gameover-elo-card">
+            <div class="gameover-elo-player">${ico} ${name}</div>
+            <div class="gameover-elo-num">—</div>
+          </div>`;
+      }
+      const tier = escapeHtml(t(sideData.tierKey || ChessCoach.getEloRankKey(sideData.elo)));
+      const acc = escapeHtml(t('gameoverEloAcc', { acc: sideData.accuracy }));
+      return `
+        <div class="gameover-elo-card${isWinner ? ' is-winner' : ''}">
+          <div class="gameover-elo-player">${ico} ${name}</div>
+          <div class="gameover-elo-num">${sideData.elo}</div>
+          <div class="gameover-elo-meta">
+            <span class="gameover-elo-tier">${tier}</span>
+            <span class="gameover-elo-acc">${acc}</span>
+          </div>
+        </div>`;
+    };
+
+    dom.gameoverEloPanel.innerHTML = `
+      <div class="gameover-elo-head-row">
+        <div class="gameover-elo-heading">${escapeHtml(t('gameoverEloHeading'))}</div>
+        ${badgeHtml}
+      </div>
+      <div class="gameover-elo-grid">
+        ${renderSideCard('w', elo.white)}
+        ${renderSideCard('b', elo.black)}
+      </div>`;
+    dom.gameoverEloPanel.classList.remove('hidden');
+  }
+
+  function calibrateGameOverEloWithStockfish(expectedSig, status) {
+    if (
+      typeof ChessStockfish === 'undefined' ||
+      typeof ChessStockfish.evaluateGamePositions !== 'function' ||
+      !ChessStockfish.isSupported() ||
+      typeof ChessCoach === 'undefined' ||
+      typeof ChessCoach.extractGameReviewTimeline !== 'function'
+    ) {
+      return;
+    }
+
+    const timeline = ChessCoach.extractGameReviewTimeline(state.engine);
+    if (!timeline || timeline.positions.length < 3) return;
+    if (!timeline.isOver && timeline.plies < 6) return;
+    if (timeline.isOver && !timeline.endedByMate && timeline.plies < 4) return;
+
+    const myToken = ++state.eloSfToken;
+    const isBotMode = state.mode === 'ai' || state.mode === 'teach';
+    const opts = isBotMode
+      ? { botSide: state.humanColor === 'w' ? 'b' : 'w', botElo: getActiveBotElo(), source: 'stockfish' }
+      : { source: 'stockfish' };
+    const totalPos = timeline.positions.length;
+
+    const currentFast = state.liveEloCache.sig === expectedSig ? state.liveEloCache.data : computeLiveGameElo();
+    renderGameOverEloPanel(currentFast, status, { done: 0, total: totalPos });
+
+    ChessStockfish.evaluateGamePositions(timeline.positions, {
+      shouldCancel: () => myToken !== state.eloSfToken || getLiveEloSignature() !== expectedSig,
+      onProgress: (done, total) => {
+        if (myToken !== state.eloSfToken || getLiveEloSignature() !== expectedSig) return;
+        if (!dom.gameoverModal.classList.contains('hidden')) {
+          renderGameOverEloPanel(currentFast, status, { done, total });
+        }
+      },
+    })
+      .then((whiteCpTimeline) => {
+        if (myToken !== state.eloSfToken || getLiveEloSignature() !== expectedSig) return;
+        if (!whiteCpTimeline) {
+          if (!dom.gameoverModal.classList.contains('hidden')) {
+            renderGameOverEloPanel(currentFast, status, null);
+          }
+          return;
+        }
+        const sfElo = ChessCoach.computeEloFromPositionEvals(whiteCpTimeline, timeline, opts);
+        if (!sfElo) return;
+
+        state.liveEloCache = { sig: expectedSig, data: sfElo };
+        if (state.pgn.activeId) {
+          const rec = state.pgn.records.find((r) => r.id === state.pgn.activeId);
+          if (rec && Array.isArray(rec.moves) && rec.moves.length === sfElo.plies) {
+            rec.eloEstimate = sfElo;
+            saveSavedPgnRecords();
+          }
+        }
+        if (!dom.gameoverModal.classList.contains('hidden')) {
+          renderGameOverEloPanel(sfElo, status, null);
+        }
+        renderHistory();
+        if (dom.pgnModal && !dom.pgnModal.classList.contains('hidden') && state.pgn.tab === 'records') {
+          renderPgnRecordsList();
+        }
+      })
+      .catch(() => {
+        if (myToken !== state.eloSfToken || getLiveEloSignature() !== expectedSig) return;
+        if (!dom.gameoverModal.classList.contains('hidden')) {
+          renderGameOverEloPanel(currentFast, status, null);
+        }
+      });
+  }
+
   function showGameOverModal() {
     const status = state.engine.getGameStatus();
     if (!status.isOver) return;
@@ -4226,45 +4368,11 @@
     // Estimate both players' performance Elo at the end of every game
     if (!state.gameStartedAt) state.gameStartedAt = Date.now();
     if (!state.gameEndedAt) state.gameEndedAt = Date.now();
+    const sig = getLiveEloSignature();
     const elo = computeLiveGameElo();
     const autoSaved = autoArchiveFinishedGame(elo);
-    if (dom.gameoverEloPanel) {
-      if (elo && (elo.white || elo.black)) {
-        const renderSideCard = (side, sideData) => {
-          const ico = side === 'w' ? '♔' : '♚';
-          const name = escapeHtml(getDisplayName(side));
-          const isWinner = status.winner === side;
-          if (!sideData) {
-            return `
-              <div class="gameover-elo-card">
-                <div class="gameover-elo-player">${ico} ${name}</div>
-                <div class="gameover-elo-num">—</div>
-              </div>`;
-          }
-          const tier = escapeHtml(t(sideData.tierKey || ChessCoach.getEloRankKey(sideData.elo)));
-          const acc = escapeHtml(t('gameoverEloAcc', { acc: sideData.accuracy }));
-          return `
-            <div class="gameover-elo-card${isWinner ? ' is-winner' : ''}">
-              <div class="gameover-elo-player">${ico} ${name}</div>
-              <div class="gameover-elo-num">${sideData.elo}</div>
-              <div class="gameover-elo-meta">
-                <span class="gameover-elo-tier">${tier}</span>
-                <span class="gameover-elo-acc">${acc}</span>
-              </div>
-            </div>`;
-        };
-        dom.gameoverEloPanel.innerHTML = `
-          <div class="gameover-elo-heading">${escapeHtml(t('gameoverEloHeading'))}</div>
-          <div class="gameover-elo-grid">
-            ${renderSideCard('w', elo.white)}
-            ${renderSideCard('b', elo.black)}
-          </div>`;
-        dom.gameoverEloPanel.classList.remove('hidden');
-      } else {
-        dom.gameoverEloPanel.classList.add('hidden');
-        dom.gameoverEloPanel.innerHTML = '';
-      }
-    }
+    renderGameOverEloPanel(elo, status, null);
+
     if (dom.gameoverArchiveNote) {
       dom.gameoverArchiveNote.classList.toggle('hidden', !autoSaved);
       if (autoSaved) {
@@ -4276,6 +4384,11 @@
     dom.btnGameoverSwap.classList.toggle('hidden', !lanLive);
     dom.btnGameoverAgain.textContent = lanLive ? t('btnInviteAgain') : t('btnPlayAgain');
     dom.gameoverModal.classList.remove('hidden');
+
+    // Upgrade instant calibrated Elo with full-strength Stockfish 19 WASM review in the background
+    if (elo && !elo.needsMoreMoves && elo.source !== 'stockfish') {
+      calibrateGameOverEloWithStockfish(sig, status);
+    }
   }
 
   function openConfirmModal(title, message, onConfirm, opts) {
@@ -4324,6 +4437,7 @@
     state.gameStartedAt = null;
     state.gameEndedAt = null;
     state.liveEloCache = { sig: '', data: null };
+    state.eloSfToken++;
     state.autoSavedGameSig = '';
     state.pgn.activeId = null;
     state.pgn.activeTitle = '';
@@ -4368,6 +4482,7 @@
     state.hintMove = null;
     state.gameOverShown = false;
     state.gameEndedAt = null;
+    state.eloSfToken++;
     state.autoSavedGameSig = '';
     state.reviewPly = null;
     clearCoachEval();
@@ -6878,20 +6993,105 @@
     }
     const movesLen = Array.isArray(rec.moves) ? rec.moves.length : 0;
     if (movesLen === 0) return null;
+    const expectedVer = ChessCoach.ELO_MODEL_VERSION || 2;
     if (
       rec.eloEstimate &&
+      rec.eloEstimate.version === expectedVer &&
       rec.eloEstimate.plies === movesLen &&
-      (rec.eloEstimate.white || rec.eloEstimate.black)
+      (rec.eloEstimate.needsMoreMoves || rec.eloEstimate.white || rec.eloEstimate.black)
     ) {
       return rec.eloEstimate;
     }
-    const est = ChessCoach.estimateGameElo({
+    const opts = {};
+    if ((rec.botSide === 'w' || rec.botSide === 'b') && Number.isFinite(Number(rec.botElo))) {
+      opts.botSide = rec.botSide;
+      opts.botElo = Number(rec.botElo);
+    }
+    const est = ChessCoach.estimateGameElo(
+      {
+        initialFen: rec.initialFen,
+        moves: rec.moves,
+        result: rec.result,
+        completed: rec.completed,
+      },
+      opts
+    );
+    if (est) rec.eloEstimate = est;
+    return est;
+  }
+
+  async function refineRecordEloWithStockfish(rec) {
+    if (!rec || state.pgn.refiningRecordId) return;
+    if (
+      typeof ChessStockfish === 'undefined' ||
+      typeof ChessStockfish.evaluateGamePositions !== 'function' ||
+      !ChessStockfish.isSupported() ||
+      typeof ChessCoach === 'undefined' ||
+      typeof ChessCoach.extractGameReviewTimeline !== 'function'
+    ) {
+      showToast(t('pgnRefineEloFail'), 'warn');
+      return;
+    }
+    const timeline = ChessCoach.extractGameReviewTimeline({
       initialFen: rec.initialFen,
       moves: rec.moves,
       result: rec.result,
+      completed: rec.completed,
     });
-    if (est) rec.eloEstimate = est;
-    return est;
+    if (!timeline || timeline.positions.length < 3) return;
+
+    const recId = rec.id;
+    state.pgn.refiningRecordId = recId;
+    state.pgn.refineProgress = { done: 0, total: timeline.positions.length };
+    renderPgnRecordsList();
+
+    const opts = { source: 'stockfish' };
+    if ((rec.botSide === 'w' || rec.botSide === 'b') && Number.isFinite(Number(rec.botElo))) {
+      opts.botSide = rec.botSide;
+      opts.botElo = Number(rec.botElo);
+    }
+
+    try {
+      const whiteCpTimeline = await ChessStockfish.evaluateGamePositions(timeline.positions, {
+        shouldCancel: () => state.pgn.refiningRecordId !== recId,
+        onProgress: (done, total) => {
+          if (state.pgn.refiningRecordId !== recId) return;
+          state.pgn.refineProgress = { done, total };
+          const btn = dom.pgnRecordsList && dom.pgnRecordsList.querySelector(
+            `.pgn-record-card[data-record-id="${recId}"] [data-rec-act="refine-elo"]`
+          );
+          if (btn) btn.textContent = t('pgnRefineEloBusy', { done, total });
+        },
+      });
+      if (state.pgn.refiningRecordId !== recId) return;
+      state.pgn.refiningRecordId = null;
+      state.pgn.refineProgress = null;
+
+      if (!whiteCpTimeline) {
+        renderPgnRecordsList();
+        showToast(t('pgnRefineEloFail'), 'warn');
+        return;
+      }
+
+      const sfElo = ChessCoach.computeEloFromPositionEvals(whiteCpTimeline, timeline, opts);
+      if (sfElo) {
+        rec.eloEstimate = sfElo;
+        saveSavedPgnRecords();
+        if (state.pgn.activeId === recId) {
+          state.liveEloCache = { sig: getLiveEloSignature(), data: sfElo };
+          renderHistory();
+        }
+        renderPgnRecordsList();
+        showToast(t('pgnRefineEloOk'), 'ok');
+      } else {
+        renderPgnRecordsList();
+      }
+    } catch (_) {
+      state.pgn.refiningRecordId = null;
+      state.pgn.refineProgress = null;
+      renderPgnRecordsList();
+      showToast(t('pgnRefineEloFail'), 'warn');
+    }
   }
 
   function formatDateTime(ts) {
@@ -6981,9 +7181,19 @@
       existing.completed = snap.completed;
       existing.white = snap.white;
       existing.black = snap.black;
+      if (snap.botSide) existing.botSide = snap.botSide;
+      if (snap.botElo) existing.botElo = snap.botElo;
       if (!existing.startedAt) existing.startedAt = snap.startedAt;
       existing.endedAt = snap.completed ? existing.endedAt || snap.endedAt || Date.now() : null;
-      existing.eloEstimate = snap.eloEstimate;
+      const keepExistingSf =
+        !eloData &&
+        existing.eloEstimate &&
+        existing.eloEstimate.source === 'stockfish' &&
+        existing.eloEstimate.version === (ChessCoach.ELO_MODEL_VERSION || 2) &&
+        existing.eloEstimate.plies === snap.moves.length;
+      if (!keepExistingSf) {
+        existing.eloEstimate = snap.eloEstimate;
+      }
       existing.updatedAt = Date.now();
     } else {
       state.pgn.records.unshift(snap);
@@ -7111,6 +7321,7 @@
     state.gameStartedAt = Number(gameObj.startedAt) || Date.now();
     state.gameEndedAt = loadedOver ? Number(gameObj.endedAt) || Date.now() : null;
     state.liveEloCache = { sig: '', data: null };
+    state.eloSfToken++;
     state.autoSavedGameSig = '';
     state.selected = null;
     state.legalTargets = [];
@@ -7171,6 +7382,7 @@
     const black = getDisplayName('b');
     const title = state.pgn.activeTitle || t('pgnDefaultTitle', { white, black });
     const source = isSelfOrigin(state.gameOrigin) ? 'self' : state.gameOrigin;
+    const isBotGame = source === 'self' && (state.mode === 'ai' || state.mode === 'teach');
     const eloEstimate = precomputedElo || computeLiveGameElo();
     return {
       id: makeRecordId(),
@@ -7185,6 +7397,8 @@
       note: '',
       source,
       gameMode: source === 'self' ? state.mode : undefined,
+      botSide: isBotGame ? (state.humanColor === 'w' ? 'b' : 'w') : undefined,
+      botElo: isBotGame ? getActiveBotElo() : undefined,
       initialFen: startFen,
       moves,
       eloEstimate,
@@ -7272,11 +7486,21 @@
     }
 
     let backfilled = false;
+    const expectedEloVer = (typeof ChessCoach !== 'undefined' && ChessCoach.ELO_MODEL_VERSION) || 2;
+    const canSfRefine =
+      typeof ChessStockfish !== 'undefined' &&
+      typeof ChessStockfish.evaluateGamePositions === 'function' &&
+      ChessStockfish.isSupported();
+
     dom.pgnRecordsList.innerHTML = list
       .map((rec) => {
-        const hadElo = Boolean(rec.eloEstimate && rec.eloEstimate.plies === (rec.moves || []).length);
+        const hadFreshElo = Boolean(
+          rec.eloEstimate &&
+            rec.eloEstimate.version === expectedEloVer &&
+            rec.eloEstimate.plies === (rec.moves || []).length
+        );
         const elo = ensureRecordElo(rec);
-        if (!hadElo && elo) backfilled = true;
+        if (!hadFreshElo && elo) backfilled = true;
 
         const selfRec = isSelfOrigin(rec.source);
         const srcKey = selfRec ? 'pgnSource_self' : `pgnSource_${rec.source || 'import'}`;
@@ -7301,17 +7525,40 @@
         const noteHtml = rec.note ? `<p class="pgn-record-note">${escapeHtml(rec.note)}</p>` : '';
 
         let eloHtml = '';
-        if (elo && (elo.white || elo.black)) {
+        const hasValidElo = Boolean(elo && !elo.needsMoreMoves && (elo.white || elo.black));
+        if (hasValidElo) {
           const wPart = elo.white
             ? `<span class="pgn-elo-tag">♔ <strong>${elo.white.elo}</strong> <small>(${elo.white.accuracy}%)</small></span>`
             : '';
           const bPart = elo.black
             ? `<span class="pgn-elo-tag">♚ <strong>${elo.black.elo}</strong> <small>(${elo.black.accuracy}%)</small></span>`
             : '';
-          eloHtml = `<div class="pgn-elo-strip"><span>${escapeHtml(t('pgnRecordEloLabel'))}</span>${wPart}${bPart}</div>`;
+          const srcBadge =
+            elo.source === 'stockfish'
+              ? `<span class="elo-source-badge is-sf">${escapeHtml(t('eloSourceSf'))}</span>`
+              : `<span class="elo-source-badge is-fast">${escapeHtml(t('eloSourceFast'))}</span>`;
+          eloHtml = `<div class="pgn-elo-strip"><span>${escapeHtml(t('pgnRecordEloLabel'))}</span>${wPart}${bPart}${srcBadge}</div>`;
+        } else if (elo && elo.needsMoreMoves && movesCount > 0) {
+          eloHtml = `<div class="pgn-elo-strip"><span>${escapeHtml(t('pgnRecordEloLabel'))}</span><span>${escapeHtml(t('eloNeedMoreMoves'))}</span></div>`;
         } else {
           eloHtml = `<div class="pgn-elo-strip"><span>${escapeHtml(t('pgnRecordEloLabel'))}</span><span>${escapeHtml(t('pgnNoEloYet'))}</span></div>`;
         }
+
+        const isRefiningThis = state.pgn.refiningRecordId === rec.id;
+        const showRefineBtn =
+          canSfRefine &&
+          movesCount >= 2 &&
+          hasValidElo &&
+          elo.source !== 'stockfish';
+        const refineBtnLabel =
+          isRefiningThis && state.pgn.refineProgress
+            ? t('pgnRefineEloBusy', state.pgn.refineProgress)
+            : t('pgnRefineEloBtn');
+        const refineBtnHtml = showRefineBtn
+          ? `<button type="button" class="action-btn pgn-mini-btn pgn-refine-btn" data-rec-act="refine-elo"${
+              state.pgn.refiningRecordId ? ' disabled' : ''
+            }>${escapeHtml(refineBtnLabel)}</button>`
+          : '';
 
         return `
           <div class="pgn-record-card${selfRec ? '' : ' is-external'}" data-record-id="${escapeHtml(rec.id)}">
@@ -7331,6 +7578,7 @@
             ${noteHtml}
             <div class="pgn-record-actions">
               <button type="button" class="action-btn action-primary pgn-mini-btn" data-rec-act="load">${escapeHtml(loadBtnLabel)}</button>
+              ${refineBtnHtml}
               <button type="button" class="action-btn pgn-mini-btn" data-rec-act="edit">${escapeHtml(t('pgnCardEdit'))}</button>
               <button type="button" class="action-btn pgn-mini-btn" data-rec-act="copy">${escapeHtml(t('pgnCardCopy'))}</button>
               <button type="button" class="link-btn link-danger" data-rec-act="delete">${escapeHtml(t('pgnCardDelete'))}</button>
@@ -7357,6 +7605,8 @@
         ? ChessPGNLibrary.CLASSIC_GAMES
         : ChessPGNLibrary.CLASSIC_GAMES.filter((g) => g.category === cat);
 
+    let computedInPass = 0;
+    let hasUncachedClassics = false;
     dom.pgnClassicsList.innerHTML = items
       .map((g) => {
         const title = ChessPGNLibrary.getClassicText(g, 'title', state.lang);
@@ -7373,10 +7623,15 @@
 
         let cElo = state.pgn.classicEloCache[g.id];
         if (!cElo && typeof ChessCoach !== 'undefined' && ChessCoach.estimateGameElo) {
-          const parsed = ChessPGNLibrary.parsePGN(g.pgn);
-          if (parsed.ok) {
-            cElo = ChessCoach.estimateGameElo(parsed);
-            state.pgn.classicEloCache[g.id] = cElo;
+          if (computedInPass < 3) {
+            const parsed = ChessPGNLibrary.parsePGN(g.pgn);
+            if (parsed.ok) {
+              cElo = ChessCoach.estimateGameElo(parsed);
+              state.pgn.classicEloCache[g.id] = cElo;
+              computedInPass++;
+            }
+          } else {
+            hasUncachedClassics = true;
           }
         }
         const classicEloHtml =
@@ -7401,6 +7656,15 @@
           </div>`;
       })
       .join('');
+
+    if (hasUncachedClassics && !state.pgn.classicEloBackfillTimer) {
+      state.pgn.classicEloBackfillTimer = setTimeout(() => {
+        state.pgn.classicEloBackfillTimer = null;
+        if (dom.pgnModal && !dom.pgnModal.classList.contains('hidden') && state.pgn.tab === 'classics') {
+          renderPgnClassicsList();
+        }
+      }, 24);
+    }
   }
 
   async function handleFetchLichessUrl() {
@@ -7894,6 +8158,8 @@
                 state.pgn.records = [];
                 state.pgn.activeId = null;
                 state.pgn.activeTitle = '';
+                state.pgn.refiningRecordId = null;
+                state.pgn.refineProgress = null;
                 state.autoSavedGameSig = '';
                 saveSavedPgnRecords();
                 renderHistory();
@@ -7926,6 +8192,8 @@
             closePgnModal();
             showToast(t('pgnImportOkLoaded', { title: rec.title, moves: (rec.moves || []).length }), 'ok');
           }
+        } else if (act === 'refine-elo') {
+          refineRecordEloWithStockfish(rec);
         } else if (act === 'edit') {
           openCustomEditorForRecord(rec);
         } else if (act === 'copy' && typeof ChessPGNLibrary !== 'undefined') {

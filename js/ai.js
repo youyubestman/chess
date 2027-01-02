@@ -185,7 +185,7 @@
     return alpha;
   }
 
-  function negamax(engine, depth, alpha, beta, ply, deadline, useQuiescence) {
+  function negamax(engine, depth, alpha, beta, ply, deadline, useQuiescence, maxQDepth) {
     if (Date.now() > deadline) {
       const sign = engine.turn === 'w' ? 1 : -1;
       return evaluateBoard(engine) * sign;
@@ -205,7 +205,7 @@
 
     if (depth <= 0) {
       if (useQuiescence) {
-        return quiescence(engine, alpha, beta, 3, deadline);
+        return quiescence(engine, alpha, beta, maxQDepth || 3, deadline);
       }
       const sign = engine.turn === 'w' ? 1 : -1;
       return evaluateBoard(engine) * sign;
@@ -217,7 +217,7 @@
     for (let i = 0; i < moves.length; i++) {
       const m = moves[i];
       const undo = engine.makeSearchMove(m);
-      const score = -negamax(engine, depth - 1, -beta, -alpha, ply + 1, deadline, useQuiescence);
+      const score = -negamax(engine, depth - 1, -beta, -alpha, ply + 1, deadline, useQuiescence, maxQDepth);
       engine.unmakeSearchMove(m, undo);
 
       if (score > best) best = score;
@@ -359,9 +359,31 @@
     return `推荐走法：${moveLabel}，这是一步稳健的好棋。`;
   }
 
+  function evaluatePositionFast(engine, depth, maxMs, qDepth) {
+    if (!engine) return 0;
+    const moves = engine.getAllLegalMoves(engine.turn);
+    if (moves.length === 0) {
+      if (engine.isInCheck(engine.turn)) {
+        return engine.turn === 'w' ? -MATE_SCORE : MATE_SCORE;
+      }
+      return 0;
+    }
+    if (engine.halfMoveClock >= 100 || engine.isInsufficientMaterial()) {
+      return 0;
+    }
+    const d = Math.max(1, Math.min(3, Number(depth) || 2));
+    const q = Math.max(0, Math.min(3, qDepth !== undefined ? Number(qDepth) : 1));
+    const deadline = Date.now() + Math.max(6, Number(maxMs) || 20);
+    const sign = engine.turn === 'w' ? 1 : -1;
+    const clone = engine.clone();
+    const scoreMover = negamax(clone, d, -Infinity, Infinity, 0, deadline, q > 0, q);
+    return scoreMover * sign;
+  }
+
   const ChessAI = {
     findBestMove,
     evaluateBoard,
+    evaluatePositionFast,
     analyzeHint,
     explainMoveChinese,
   };

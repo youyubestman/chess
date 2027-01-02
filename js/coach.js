@@ -967,6 +967,10 @@
     return `${headers.join('\n')}\n\n${tokens.join(' ')}\n`;
   }
 
+  const ELO_MODEL_VERSION = 2;
+  const MIN_PLIES_UNFINISHED = 6;
+  const MIN_PLIES_NON_MATE = 4;
+
   function getEloRankKey(rawElo) {
     const elo = Number(rawElo) || 800;
     if (elo < 800) return 'eloTierNovice';
@@ -977,63 +981,36 @@
     return 'eloTierGrandmaster';
   }
 
-  function quickTacticalScoreForElo(sim, AIEngine, mover, checkOppMate) {
-    const sign = mover === 'w' ? 1 : -1;
-    const opp = mover === 'w' ? 'b' : 'w';
-    const oppInCheck = sim.isInCheck(opp);
-    if (oppInCheck) {
-      const oppLegal = sim.getAllLegalMoves(opp);
-      if (oppLegal.length === 0) return 9000; // Delivered checkmate!
-    }
-
-    let score = AIEngine.evaluateBoard(sim) * sign;
-
-    // Fast hanging-piece / worst-capture penalty (O(64), microseconds!)
-    let worstHang = 0;
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        const p = sim.board[r][c];
-        if (!p || p.color !== mover || p.type === 'k') continue;
-        if (!sim.isSquareAttacked(r, c, opp)) continue;
-        const val = PIECE_VAL[p.type] || 100;
-        const defended = sim.isSquareAttacked(r, c, mover);
-        const risk = defended ? Math.max(0, val - 260) * 0.55 : val * 0.88;
-        if (risk > worstHang) worstHang = risk;
-      }
-    }
-    score -= worstHang;
-
-    // Optionally check if opponent now has immediate Mate-in-1 (catches Fool's/Scholar's blunders!)
-    if (checkOppMate) {
-      const oppMoves = sim.getAllLegalMoves(opp);
-      if (oppMoves.length === 0) {
-        return oppInCheck ? 9000 : 0; // Checkmate or stalemate
-      }
-      for (let i = 0; i < oppMoves.length; i++) {
-        const om = oppMoves[i];
-        const u = sim.makeSearchMove(om);
-        let mates = false;
-        if (sim.isInCheck(mover) && sim.getAllLegalMoves(mover).length === 0) {
-          mates = true;
-        }
-        sim.unmakeSearchMove(om, u);
-        if (mates) return -9000;
-      }
-    }
-
-    return score;
+  // Official Lichess centipawn -> expected win percentage [0..100]
+  function cpToWinPct(cp) {
+    if (cp >= 9000) return 100;
+    if (cp <= -9000) return 0;
+    const clamped = Math.max(-2000, Math.min(2000, Number(cp) || 0));
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
   }
 
-  function estimateGameElo(input, options) {
+  // Official Lichess per-move Win%-loss -> Move Accuracy [0..100]
+  function winLossToMoveAccuracy(winLoss) {
+    const wl = Math.max(0, Number(winLoss) || 0);
+    return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * wl) - 3.1668));
+  }
+
+  /**
+   * Replays a ChessEngine instance or saved PGN/record object into a normalized
+   * position timeline (`N + 1` positions for `N` plies) ready for either
+   * synchronous local 2-ply evaluation OR asynchronous Stockfish 19 WASM review.
+   */
+  function extractGameReviewTimeline(input, options) {
     const EngineCtor = global.ChessEngine || (typeof require === 'function' ? require('./engine.js') : null);
-    const AIEngine = global.ChessAI || (typeof require === 'function' ? require('./ai.js') : null);
-    if (!EngineCtor || !AIEngine || !input) return null;
+    if (!EngineCtor || !input) return null;
 
     const opts = options || {};
+    const maxPlies = Math.max(10, Math.min(140, Number(opts.maxPlies) || 100));
     let startFen = EngineCtor.INITIAL_FEN;
     let rawMoves = [];
     let winner = opts.winner || null;
     let endedByMate = false;
+    let isOver = Boolean(opts.isOver);
 
     if (typeof input.toFEN === 'function' && Array.isArray(input.history)) {
       startFen = input.initialFen || EngineCtor.INITIAL_FEN;
@@ -1046,27 +1023,63 @@
       }));
       const st = input.getGameStatus();
       if (st.isOver) {
+        isOver = true;
         winner = st.winner || null;
         endedByMate = st.status === 'checkmate';
       }
     } else if (typeof input === 'object') {
       startFen = input.initialFen || EngineCtor.INITIAL_FEN;
       rawMoves = Array.isArray(input.moves) ? input.moves : [];
-      if (!winner && input.result === '1-0') winner = 'w';
-      else if (!winner && input.result === '0-1') winner = 'b';
+      if (input.result === '1-0') {
+        isOver = true;
+        if (!winner) winner = 'w';
+      } else if (input.result === '0-1') {
+        isOver = true;
+        if (!winner) winner = 'b';
+      } else if (input.result === '1/2-1/2') {
+        isOver = true;
+      }
+      if (typeof input.completed === 'boolean' && input.completed) {
+        isOver = true;
+      }
     }
 
-    if (rawMoves.length === 0) {
-      return { white: null, black: null, plies: 0 };
+    const totalRawPlies = rawMoves.length;
+    if (totalRawPlies === 0) {
+      return {
+        positions: [],
+        movesMeta: [],
+        plies: 0,
+        evaluatedPlies: 0,
+        winner,
+        endedByMate,
+        isOver,
+      };
     }
 
     const sim = new EngineCtor(startFen);
-    const plyLog = [];
-    const evalAfterPly = [];
-    const initialEvalW = AIEngine.evaluateBoard(sim);
+    const positions = [];
+    const movesMeta = [];
 
-    const maxPlies = Math.min(rawMoves.length, 100);
-    for (let ply = 0; ply < maxPlies; ply++) {
+    const pushPosition = (eng) => {
+      const st = eng.getGameStatus();
+      let terminalCp = null;
+      if (st.status === 'checkmate') {
+        terminalCp = st.winner === 'w' ? 10000 : -10000;
+      } else if (st.isOver) {
+        terminalCp = 0;
+      }
+      positions.push({
+        fen: eng.toFEN(),
+        turn: eng.turn,
+        terminalCp,
+      });
+    };
+
+    pushPosition(sim);
+
+    const limit = Math.min(totalRawPlies, maxPlies);
+    for (let ply = 0; ply < limit; ply++) {
       const rm = rawMoves[ply];
       const mover = sim.turn;
       const legal = sim.getAllLegalMoves(mover);
@@ -1086,177 +1099,317 @@
       );
       if (!played) break;
 
-      let cpl = 0;
-      let playedScore = 0;
-      let bestScore = 0;
-      if (legal.length > 1) {
-        // Evaluate actual played move (including immediate mate-in-1 danger check)
-        const uPlayed = sim.makeSearchMove(played);
-        playedScore = quickTacticalScoreForElo(sim, AIEngine, mover, true);
-        sim.unmakeSearchMove(played, uPlayed);
-
-        // Sort top candidate moves for fast best-move benchmark
-        const cands = legal.slice().sort((a, b) => {
-          const sa =
-            (a.captured ? (PIECE_VAL[a.captured.type] || 100) * 6 - (PIECE_VAL[a.piece.type] || 100) : 0) +
-            (a.promotion ? 800 : 0) +
-            (a.isCastle ? 120 : 0);
-          const sb =
-            (b.captured ? (PIECE_VAL[b.captured.type] || 100) * 6 - (PIECE_VAL[b.piece.type] || 100) : 0) +
-            (b.promotion ? 800 : 0) +
-            (b.isCastle ? 120 : 0);
-          return sb - sa;
-        });
-
-        bestScore = playedScore;
-        const limit = Math.min(cands.length, 14);
-        for (let i = 0; i < limit; i++) {
-          const cand = cands[i];
-          if (cand === played) continue;
-          const u = sim.makeSearchMove(cand);
-          const sc = quickTacticalScoreForElo(sim, AIEngine, mover, i < 3);
-          sim.unmakeSearchMove(cand, u);
-          if (sc > bestScore) bestScore = sc;
-        }
-
-        if (playedScore >= 8000) {
-          cpl = 0;
-        } else if (playedScore <= -8000 && bestScore > -8000) {
-          cpl = 360;
-        } else if (bestScore >= 8000 && playedScore < 8000) {
-          cpl = 240;
-        } else {
-          const cBest = Math.max(-1200, Math.min(1200, bestScore));
-          const cPlayed = Math.max(-1200, Math.min(1200, playedScore));
-          cpl = Math.min(450, Math.max(0, cBest - cPlayed));
-        }
-      }
-
       const rec = sim.applyLegalMove(played);
-      const stAfter = sim.getGameStatus();
-      const postEvalW =
-        stAfter.status === 'checkmate'
-          ? stAfter.winner === 'w'
-            ? 9000
-            : -9000
-          : AIEngine.evaluateBoard(sim);
-      evalAfterPly.push(postEvalW);
-      plyLog.push({
+      movesMeta.push({
         ply,
         mover,
-        cpl,
-        givesCheck: Boolean(rec && rec.givesCheck),
         wasForced: legal.length <= 1,
+        givesCheck: Boolean(rec && rec.givesCheck),
+        givesCheckmate: Boolean(rec && rec.givesCheckmate),
       });
+      pushPosition(sim);
     }
 
     const endSt = sim.getGameStatus();
     if (endSt.isOver) {
+      isOver = true;
       if (!winner && endSt.winner) winner = endSt.winner;
       if (endSt.status === 'checkmate') endedByMate = true;
     }
 
-    // Hindsight tactical sacrifice & mating-net pass:
-    // Rewards genuine tactical sacrifices (e.g. Opera Game Qb8+, Legal's Mate Nxe5, Immortal Game)
-    // instead of penalizing them as 1-ply hanging pieces!
-    const totalPlies = plyLog.length;
+    return {
+      positions,
+      movesMeta,
+      plies: totalRawPlies,
+      evaluatedPlies: movesMeta.length,
+      winner,
+      endedByMate,
+      isOver,
+    };
+  }
+
+  /**
+   * Unified calibrated Elo scorer powered by White-perspective centipawn evaluations
+   * (`whiteCpTimeline.length === timeline.movesMeta.length + 1`).
+   * Works identically with Stockfish 19 WASM evaluations AND fast local 2-ply evaluations.
+   */
+  function computeEloFromPositionEvals(whiteCpTimeline, timeline, options) {
+    if (!timeline || !Array.isArray(timeline.movesMeta)) return null;
+    const opts = options || {};
+    const source = opts.source === 'stockfish' ? 'stockfish' : 'fast';
+    const plies = Number(timeline.plies) || timeline.movesMeta.length;
+    const nMoves = timeline.movesMeta.length;
+    const isOver = Boolean(timeline.isOver);
+    const endedByMate = Boolean(timeline.endedByMate);
+    const winner = timeline.winner || null;
+
+    if (nMoves === 0 || !Array.isArray(whiteCpTimeline) || whiteCpTimeline.length < nMoves + 1) {
+      return {
+        version: ELO_MODEL_VERSION,
+        source,
+        white: null,
+        black: null,
+        plies,
+        needsMoreMoves: true,
+      };
+    }
+
+    // Refuse to hallucinate an Elo rating after 1–2 opening moves
+    const tooShortUnfinished = !isOver && plies < MIN_PLIES_UNFINISHED;
+    const tooShortNonMate = isOver && !endedByMate && plies < MIN_PLIES_NON_MATE;
+    if (tooShortUnfinished || tooShortNonMate) {
+      return {
+        version: ELO_MODEL_VERSION,
+        source,
+        white: null,
+        black: null,
+        plies,
+        needsMoreMoves: true,
+      };
+    }
+
     const stats = {
-      w: { sumCpl: 0, count: 0, blunders: 0, mistakes: 0 },
-      b: { sumCpl: 0, count: 0, blunders: 0, mistakes: 0 },
+      w: {
+        allAccs: [],
+        nonForcedAccs: [],
+        sumCpl: 0,
+        count: 0,
+        blunders: 0,
+        mistakes: 0,
+        inaccuracies: 0,
+      },
+      b: {
+        allAccs: [],
+        nonForcedAccs: [],
+        sumCpl: 0,
+        count: 0,
+        blunders: 0,
+        mistakes: 0,
+        inaccuracies: 0,
+      },
     };
 
-    for (let i = 0; i < totalPlies; i++) {
-      const entry = plyLog[i];
-      let cpl = entry.cpl;
-      const sign = entry.mover === 'w' ? 1 : -1;
-      const prevEvalMover = (i === 0 ? initialEvalW : evalAfterPly[i - 1]) * sign;
+    const isFast = source !== 'stockfish';
 
-      if (cpl > 40 && !entry.wasForced) {
-        // 1. Part of a winning checkmate combination (within final 6 plies, or final 10 plies with check)
+    for (let i = 0; i < nMoves; i++) {
+      const meta = timeline.movesMeta[i];
+      const mover = meta.mover;
+      const sign = mover === 'w' ? 1 : -1;
+      const beforeW = Number(whiteCpTimeline[i]) || 0;
+      const afterW = Number(whiteCpTimeline[i + 1]) || 0;
+
+      const beforeWin = mover === 'w' ? cpToWinPct(beforeW) : 100 - cpToWinPct(beforeW);
+      const afterWin = mover === 'w' ? cpToWinPct(afterW) : 100 - cpToWinPct(afterW);
+      let winLoss = Math.max(0, beforeWin - afterWin);
+
+      // For shallow 2-ply local search only: forgive deep winning sacrifices
+      // (e.g. Morphy Opera Game Qb8+, Anderssen's Immortal Game double-rook sacrifice)
+      // that pay off 2–4 plies later or directly drive the forced mating attack.
+      // Stockfish 19 already sees them natively!
+      if (isFast && winLoss > 6 && !meta.wasForced) {
+        const pliesFromEnd = nMoves - 1 - i;
         if (
           endedByMate &&
-          winner === entry.mover &&
-          (totalPlies - 1 - i <= 6 || (entry.givesCheck && totalPlies - 1 - i <= 10))
+          winner === mover &&
+          (pliesFromEnd <= 10 || (meta.givesCheck && pliesFromEnd <= 14))
         ) {
-          cpl = 0;
+          winLoss = Math.min(winLoss, 2.0);
         } else {
-          // 2. Tactical sacrifice that recovers material / gains advantage 2–4 plies later
-          let recovered = false;
-          for (let j = i + 2; j <= Math.min(totalPlies - 1, i + 4); j += 2) {
-            if (evalAfterPly[j] * sign >= prevEvalMover - 35) {
-              recovered = true;
+          for (let j = i + 2; j <= Math.min(nMoves, i + 4); j += 2) {
+            const laterW = Number(whiteCpTimeline[j]) || 0;
+            const laterWin = mover === 'w' ? cpToWinPct(laterW) : 100 - cpToWinPct(laterW);
+            if (laterWin >= beforeWin - 4) {
+              winLoss *= meta.givesCheck ? 0.2 : 0.35;
               break;
             }
-          }
-          if (recovered) {
-            cpl = Math.round(cpl * (entry.givesCheck ? 0.12 : 0.28));
           }
         }
       }
 
-      // If this non-forced move walked into an imminent checkmate loss, reflect tactical danger
-      if (!entry.wasForced && endedByMate && winner && winner !== entry.mover && totalPlies - 1 - i <= 5) {
-        cpl = Math.max(cpl, 145);
-      }
+      // Raw capped centipawn loss for diagnostic stats
+      const beforeMoverCp = Math.max(-1000, Math.min(1000, beforeW * sign));
+      const afterMoverCp = Math.max(-1000, Math.min(1000, afterW * sign));
+      let cpl = Math.max(0, Math.min(500, beforeMoverCp - afterMoverCp));
+      if (isFast && winLoss <= 2 && cpl > 35) cpl = Math.round(winLoss * 12);
 
-      const bucket = stats[entry.mover];
-      bucket.sumCpl += cpl;
+      const moveAcc = winLossToMoveAccuracy(winLoss);
+      const bucket = stats[mover];
       bucket.count++;
-      if (cpl >= 160) bucket.blunders++;
-      else if (cpl >= 70) bucket.mistakes++;
+      bucket.sumCpl += cpl;
+      bucket.allAccs.push(moveAcc);
+      if (!meta.wasForced) {
+        bucket.nonForcedAccs.push(moveAcc);
+        if (winLoss >= 18) bucket.blunders++;
+        else if (winLoss >= 9) bucket.mistakes++;
+        else if (winLoss >= 4.5) bucket.inaccuracies++;
+      }
     }
+
+    const finalWhiteCp = Number(whiteCpTimeline[nMoves]) || 0;
+    const hasBotAnchor =
+      (opts.botSide === 'w' || opts.botSide === 'b') && Number.isFinite(Number(opts.botElo));
+    const botElo = hasBotAnchor ? Math.max(400, Math.min(3000, Number(opts.botElo))) : null;
 
     const buildSide = (side) => {
       const s = stats[side];
       if (s.count === 0) return null;
-      const acpl = s.sumCpl / s.count;
-      const accuracy = Math.round(Math.max(12, Math.min(99, 103.1668 * Math.exp(-0.0044 * acpl) - 3.1668)));
 
-      let elo = 420 + 2360 * Math.exp(-0.0115 * acpl);
+      const arr = s.nonForcedAccs.length > 0 ? s.nonForcedAccs : s.allAccs;
+      const n = arr.length;
+      let sumArith = 0;
+      let sumInv = 0;
+      for (let i = 0; i < n; i++) {
+        sumArith += arr[i];
+        sumInv += 1 / Math.max(8, arr[i]);
+      }
+      const meanArith = sumArith / n;
+      const meanHarm = n / sumInv;
+      const accuracyFloat = 0.55 * meanArith + 0.45 * meanHarm;
+      const accuracy = Math.round(Math.max(10, Math.min(99, accuracyFloat)));
+      const acpl = Math.round(s.sumCpl / s.count);
+
+      // Calibrated Chess.com / Lichess performance Elo curve from Win%-Loss accuracy
+      const normAcc = Math.max(0, Math.min(1, (accuracyFloat - 12) / 88));
+      let accuracyElo = 360 + 2340 * Math.pow(normAcc, 2.25);
+
+      // Explicit blunder-rate penalty so hanging major pieces cannot yield inflated ratings
+      const blunderRate = s.blunders / Math.max(1, n);
+      accuracyElo -= Math.min(280, blunderRate * 420);
+
+      // Modest game outcome / final-position adjustment
       if (winner === side) {
-        elo += endedByMate ? 180 : 110;
+        accuracyElo += endedByMate ? 115 : 85;
       } else if (winner && winner !== side) {
-        elo -= endedByMate ? 180 : 110;
+        accuracyElo -= endedByMate ? 135 : 105;
+      } else if (!isOver) {
+        const finalSidePawns = (finalWhiteCp * (side === 'w' ? 1 : -1)) / 100;
+        accuracyElo += Math.max(-90, Math.min(90, finalSidePawns * 26));
       }
 
-      // Short-game confidence dampening so 2-4 move games stay grounded while full games reach true range
-      const conf = Math.min(1, s.count / 12);
-      const weight = 0.25 + 0.75 * conf;
-      const prior = winner === side ? 1380 : winner && winner !== side ? 650 : 1120;
-      elo = elo * weight + prior * (1 - weight);
+      // Short-game confidence shrinkage & ceiling (e.g. 2-move Fool's Mate != 2000 Master!)
+      const conf = Math.min(1, Math.max(0, (s.count - 1) / 13));
+      const weight = 0.22 + 0.78 * conf;
+      const prior = winner === side ? 1180 : winner && winner !== side ? 520 : 1000;
+      let elo = accuracyElo * weight + prior * (1 - weight);
 
-      // Gentle bot Elo anchor when playing against a known Elo AI/Teaching Bot
-      if (opts.botSide === side && Number.isFinite(Number(opts.botElo))) {
-        const bElo = Math.max(400, Math.min(3000, Number(opts.botElo)));
-        elo = elo * 0.65 + bElo * 0.35;
+      if (s.count < 12) {
+        const shortMax = 1000 + s.count * 115;
+        if (elo > shortMax) elo = shortMax;
+      }
+
+      // FIDE opponent-anchored performance rating when playing AI / Teaching Bot
+      if (hasBotAnchor) {
+        if (opts.botSide === side) {
+          // Bot's displayed Elo stays anchored near its actual configured strength
+          elo = botElo * 0.78 + elo * 0.22;
+          elo = Math.max(Math.max(400, botElo - 120), Math.min(Math.min(2850, botElo + 120), elo));
+        } else {
+          // Human's performance rating anchored against opponent bot's Elo + game outcome + accuracy
+          let perfAnchor;
+          if (winner === side) {
+            const winPerf = 170 + Math.max(0, Math.min(1, (accuracyFloat - 48) / 48)) * 190;
+            perfAnchor = botElo + winPerf;
+          } else if (winner && winner !== side) {
+            const lossPerf = 150 + Math.max(0, Math.min(1, (85 - accuracyFloat) / 55)) * 170;
+            perfAnchor = botElo - lossPerf;
+          } else if (isOver) {
+            perfAnchor = botElo + (accuracyFloat - 72) * 3;
+          } else {
+            const finalHumanPawns = (finalWhiteCp * (side === 'w' ? 1 : -1)) / 100;
+            perfAnchor = botElo + Math.max(-240, Math.min(240, finalHumanPawns * 52));
+          }
+          elo = perfAnchor * 0.62 + elo * 0.38;
+
+          // Beating a 600 bot cannot prove 2200 strength; losing to a bot shouldn't exceed botElo
+          if (winner === side) {
+            elo = Math.min(elo, Math.min(2800, botElo + 480));
+          } else if (winner && winner !== side) {
+            elo = Math.min(elo, Math.max(400, botElo - 20));
+          }
+        }
       }
 
       const rounded = Math.max(400, Math.min(2800, Math.round(elo / 10) * 10));
       return {
         elo: rounded,
         accuracy,
-        acpl: Math.round(acpl),
+        acpl,
         moves: s.count,
         blunders: s.blunders,
+        mistakes: s.mistakes,
         tierKey: getEloRankKey(rounded),
       };
     };
 
     return {
+      version: ELO_MODEL_VERSION,
+      source,
       white: buildSide('w'),
       black: buildSide('b'),
-      plies: stats.w.count + stats.b.count,
+      plies,
+      needsMoreMoves: false,
     };
   }
 
+  function estimateGameElo(input, options) {
+    const EngineCtor = global.ChessEngine || (typeof require === 'function' ? require('./engine.js') : null);
+    const AIEngine = global.ChessAI || (typeof require === 'function' ? require('./ai.js') : null);
+    if (!EngineCtor || !AIEngine || !input) return null;
+
+    const opts = options || {};
+    const timeline = extractGameReviewTimeline(input, opts);
+    if (!timeline) return null;
+
+    const plies = timeline.plies;
+    const tooShortUnfinished = !timeline.isOver && plies < MIN_PLIES_UNFINISHED;
+    const tooShortNonMate = timeline.isOver && !timeline.endedByMate && plies < MIN_PLIES_NON_MATE;
+    if (timeline.movesMeta.length === 0 || tooShortUnfinished || tooShortNonMate) {
+      return {
+        version: ELO_MODEL_VERSION,
+        source: 'fast',
+        white: null,
+        black: null,
+        plies,
+        needsMoreMoves: true,
+      };
+    }
+
+    // Evaluate every position with balanced even-depth (depth=2) + capture quiescence (qDepth=3)
+    // to catch 2-ply tactics, full recapture chains & mate-in-1 without odd-ply tempo swings
+    const whiteCpTimeline = new Array(timeline.positions.length);
+    const perPosBudgetMs = timeline.positions.length > 50 ? 22 : 35;
+    const sim = new EngineCtor();
+
+    for (let i = 0; i < timeline.positions.length; i++) {
+      const pos = timeline.positions[i];
+      if (pos.terminalCp !== null) {
+        whiteCpTimeline[i] = pos.terminalCp;
+        continue;
+      }
+      sim.loadFEN(pos.fen);
+      if (typeof AIEngine.evaluatePositionFast === 'function') {
+        whiteCpTimeline[i] = AIEngine.evaluatePositionFast(sim, 2, perPosBudgetMs, 3);
+      } else {
+        whiteCpTimeline[i] = AIEngine.evaluateBoard(sim);
+      }
+    }
+
+    return computeEloFromPositionEvals(whiteCpTimeline, timeline, Object.assign({}, opts, { source: 'fast' }));
+  }
+
   const ChessCoach = {
+    ELO_MODEL_VERSION,
     evaluateMove,
     pickFreshSeed,
     classifyTargetsForSquare,
     buildLLMContext,
     extractBoardVisualsFromReply,
     exportPGN,
+    extractGameReviewTimeline,
+    computeEloFromPositionEvals,
     estimateGameElo,
+    cpToWinPct,
+    winLossToMoveAccuracy,
     getEloRankKey,
   };
 
