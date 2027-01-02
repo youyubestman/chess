@@ -2523,9 +2523,9 @@ body.hide-zh-labels .piece-zh-tag {
   overflow-y: auto;
   padding: 9px 11px;
   border-radius: 12px;
-  border: 1.5px solid rgba(47, 125, 77, 0.28);
-  background: rgba(255, 254, 251, 0.98);
-  box-shadow: 0 -10px 26px rgba(32, 24, 16, 0.16);
+  border: 1.5px solid rgba(47, 125, 77, 0.34);
+  background: #fffefb;
+  box-shadow: 0 -10px 26px rgba(32, 24, 16, 0.18);
   font-size: clamp(12.5px, 0.8vw, 15.5px);
   color: var(--text-main);
   display: flex;
@@ -5397,7 +5397,7 @@ body.hide-zh-labels .piece-zh-tag {
   align-items: flex-end;
   gap: 6px;
   min-height: 162px;
-  padding: 24px 6px 6px;
+  padding: 26px 12px 6px;
   border-radius: 11px;
   background: linear-gradient(180deg, rgba(244, 250, 246, 0.72) 0%, rgba(248, 245, 239, 0.55) 100%);
   border: 1px solid rgba(120, 110, 95, 0.12);
@@ -5429,7 +5429,7 @@ body.hide-zh-labels .piece-zh-tag {
   position: relative;
   z-index: 2;
   flex: 1 1 0;
-  min-width: 34px;
+  min-width: 38px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -6200,18 +6200,18 @@ body.hide-zh-labels .piece-zh-tag {
 
   .top-bar {
     padding: 7px 9px;
-    gap: 6px;
+    gap: 5px 6px;
     border-radius: 14px;
   }
 
   .brand-icon {
-    width: 32px;
-    height: 32px;
-    font-size: 20px;
+    width: 30px;
+    height: 30px;
+    font-size: 18px;
   }
 
   .brand-text h1 {
-    font-size: 16px;
+    font-size: 15px;
   }
 
   .brand-sub {
@@ -6221,20 +6221,22 @@ body.hide-zh-labels .piece-zh-tag {
   .top-menu-btn,
   .top-toggle-pill,
   .pill-btn {
-    height: 34px;
-    padding: 0 9px;
-    font-size: 12.5px;
-    border-radius: 10px;
+    height: 32px;
+    padding: 0 8px;
+    font-size: 12px;
+    border-radius: 9px;
   }
 
   .top-actions {
-    width: 100%;
     flex-wrap: wrap;
-    justify-content: center;
-    gap: 5px;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-left: auto;
   }
 
-  #theme-picker-label {
+  #theme-picker-label,
+  #lang-picker-label,
+  .top-ai-label {
     display: none;
   }
 
@@ -6243,13 +6245,69 @@ body.hide-zh-labels .piece-zh-tag {
     padding-top: 6px;
   }
 
-  .top-ai-label {
-    display: none;
+  .player-bar {
+    height: 62px;
+    min-height: 62px;
+    max-height: 62px;
+    padding: 5px 10px;
+  }
+
+  .player-avatar {
+    width: 38px;
+    height: 38px;
+  }
+
+  .player-left {
+    gap: 9px;
+  }
+
+  .player-name-row {
+    gap: 5px;
+    height: 25px;
+  }
+
+  .player-name-input {
+    font-size: 14.5px;
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 100%;
+    text-overflow: ellipsis;
+    padding: 1px 4px;
+    margin-left: -4px;
+  }
+
+  .side-badge,
+  .turn-pill {
+    font-size: 11px;
+    padding: 2px 7px;
   }
 
   .top-menu-popover,
   .difficulty-popover {
     max-width: calc(100vw - 16px);
+  }
+
+  .ai-model-popover {
+    max-height: min(240px, 38vh);
+    padding: 5px;
+  }
+
+  .ai-model-option {
+    padding: 7px 8px;
+    gap: 8px;
+  }
+
+  .ai-model-opt-top {
+    gap: 4px;
+  }
+
+  .ai-model-opt-top strong {
+    font-size: 13px;
+  }
+
+  .ai-model-price-pill {
+    margin-left: 0;
+    font-size: 10.5px;
   }
 
   .board-with-eval {
@@ -6328,6 +6386,10 @@ body.hide-zh-labels .piece-zh-tag {
 
   .pgn-tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pgn-tabs .pgn-tab-btn:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 
   .pgn-setup-grid {
