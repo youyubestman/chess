@@ -1006,7 +1006,7 @@
     } else {
       const pawns = Math.abs(scoreValue) / 100;
       const scoreStr = pawns >= 10 ? pawns.toFixed(0) : pawns.toFixed(1);
-      label = pawns >= 10 ? scoreStr : `+${scoreStr}`;
+      label = scoreStr;
       tooltip = whiteAhead ? t('evalWhiteAdv', { score: scoreStr }) : t('evalBlackAdv', { score: scoreStr });
     }
 
