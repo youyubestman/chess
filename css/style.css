@@ -3702,6 +3702,18 @@ body.hide-zh-labels .piece-zh-tag {
   z-index: 1200;
 }
 
+.action-btn.btn-confirm-danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.action-btn.btn-confirm-danger:hover:not(:disabled) {
+  background: #a5241b;
+  border-color: #a5241b;
+  color: #ffffff;
+}
+
 .modal-box {
   background: var(--surface);
   border-radius: 20px;
@@ -4661,6 +4673,18 @@ body.hide-zh-labels .piece-zh-tag {
   border-radius: 10px !important;
 }
 
+.pgn-danger-btn {
+  color: var(--danger);
+  border-color: rgba(196, 55, 44, 0.28);
+  background: #fff6f5;
+}
+
+.pgn-danger-btn:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
 .pgn-records-list {
   display: flex;
   flex-direction: column;
@@ -4699,6 +4723,28 @@ body.hide-zh-labels .piece-zh-tag {
 .pgn-meta-pill.is-self {
   background: #e3f6eb;
   color: #19733e;
+}
+
+.pgn-meta-pill.is-done {
+  background: #dff5e8;
+  color: #146c3a;
+  border: 1px solid rgba(20, 108, 58, 0.24);
+}
+
+.pgn-meta-pill.is-ongoing {
+  background: #fff3da;
+  color: #9a5b00;
+  border: 1px solid rgba(186, 114, 0, 0.28);
+}
+
+.pgn-record-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-sub);
 }
 
 .pgn-elo-strip {

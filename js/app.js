@@ -131,6 +131,8 @@
     reviewCache: { sig: '', engine: null },
     replayPlayTimer: null,
     gameOrigin: 'self', // 'self' | 'import' | 'classic' | 'custom' | 'random'
+    gameStartedAt: null,
+    gameEndedAt: null,
     liveEloCache: { sig: '', data: null },
     autoSavedGameSig: '',
     pgn: {
@@ -391,6 +393,7 @@
     btnPgnSaveCurrent: document.getElementById('btn-pgn-save-current'),
     btnPgnNewCustom: document.getElementById('btn-pgn-new-custom'),
     btnPgnExportAll: document.getElementById('btn-pgn-export-all'),
+    btnPgnClearAll: document.getElementById('btn-pgn-clear-all'),
     pgnRecordsList: document.getElementById('pgn-records-list'),
     pgnClassicCats: document.getElementById('pgn-classic-cats'),
     pgnClassicsList: document.getElementById('pgn-classics-list'),
@@ -641,6 +644,9 @@
           remainingMs: state.remainingMs,
           initialFen: state.engine.initialFen || ChessEngine.INITIAL_FEN,
           gameOrigin: state.gameOrigin || 'self',
+          gameStartedAt: state.gameStartedAt || null,
+          gameEndedAt: state.gameEndedAt || null,
+          activeId: state.pgn.activeId || null,
           activeTitle: state.pgn.activeTitle || '',
           moves,
           manualResult: state.engine.manualResult,
@@ -678,6 +684,11 @@
       if (typeof data.activeTitle === 'string') {
         state.pgn.activeTitle = data.activeTitle.slice(0, 80);
       }
+      if (typeof data.activeId === 'string') {
+        state.pgn.activeId = data.activeId;
+      }
+      state.gameStartedAt = Number.isFinite(Number(data.gameStartedAt)) ? Number(data.gameStartedAt) : null;
+      state.gameEndedAt = Number.isFinite(Number(data.gameEndedAt)) ? Number(data.gameEndedAt) : null;
 
       const startFen = typeof data.initialFen === 'string' && data.initialFen.trim() ? data.initialFen.trim() : ChessEngine.INITIAL_FEN;
       state.engine = new ChessEngine(startFen);
@@ -1226,10 +1237,13 @@
         }
         state.reviewPly = null;
         state.gameOverShown = false;
+        state.gameEndedAt = null;
+        state.autoSavedGameSig = '';
         state.selected = null;
         state.legalTargets = [];
         state.hintMove = null;
         clearCoachEval();
+        if (state.engine.history.length > 0) syncCurrentSelfGameRecord();
         saveGameState();
         renderAll();
         showToast(t('pgnBranchDone', { ply: targetPly }), 'ok');
@@ -3801,12 +3815,20 @@
         ChessSound.playMove();
       }
 
+      if (!state.gameStartedAt) {
+        state.gameStartedAt = Date.now();
+      }
+      if (status.isOver && !state.gameEndedAt) {
+        state.gameEndedAt = Date.now();
+      }
+
       // Auto-flip in 2-player face-to-face mode
       if (state.mode === 'pvp' && state.autoFlip && !status.isOver) {
         state.flipped = state.engine.turn === 'b';
       }
 
       ensureClockRunning();
+      syncCurrentSelfGameRecord();
       saveGameState();
       renderAll();
       scheduleCoachEvaluation(rec);
@@ -4202,6 +4224,8 @@
     `;
 
     // Estimate both players' performance Elo at the end of every game
+    if (!state.gameStartedAt) state.gameStartedAt = Date.now();
+    if (!state.gameEndedAt) state.gameEndedAt = Date.now();
     const elo = computeLiveGameElo();
     const autoSaved = autoArchiveFinishedGame(elo);
     if (dom.gameoverEloPanel) {
@@ -4254,15 +4278,20 @@
     dom.gameoverModal.classList.remove('hidden');
   }
 
-  function openConfirmModal(title, message, onConfirm) {
+  function openConfirmModal(title, message, onConfirm, opts) {
+    const options = opts || {};
     dom.confirmTitle.textContent = title;
     dom.confirmMessage.textContent = message;
+    dom.btnConfirmOk.textContent = options.okText || t('btnConfirm');
+    dom.btnConfirmOk.classList.toggle('btn-confirm-danger', Boolean(options.danger));
     confirmCallback = onConfirm;
     dom.confirmModal.classList.remove('hidden');
   }
 
   function closeConfirmModal() {
     dom.confirmModal.classList.add('hidden');
+    dom.btnConfirmOk.textContent = t('btnConfirm');
+    dom.btnConfirmOk.classList.remove('btn-confirm-danger');
     confirmCallback = null;
   }
 
@@ -4292,6 +4321,8 @@
     stopClockLoop();
     state.engine.reset();
     state.gameOrigin = 'self';
+    state.gameStartedAt = null;
+    state.gameEndedAt = null;
     state.liveEloCache = { sig: '', data: null };
     state.autoSavedGameSig = '';
     state.pgn.activeId = null;
@@ -4336,6 +4367,8 @@
     state.teachSafetyMap = null;
     state.hintMove = null;
     state.gameOverShown = false;
+    state.gameEndedAt = null;
+    state.autoSavedGameSig = '';
     state.reviewPly = null;
     clearCoachEval();
     dom.gameoverModal.classList.add('hidden');
@@ -4358,6 +4391,7 @@
 
     ChessSound.playMove();
     ensureClockRunning();
+    if (state.engine.history.length > 0) syncCurrentSelfGameRecord();
     saveGameState();
     renderAll();
     preAnalyzeForCoach();
@@ -6860,6 +6894,101 @@
     return est;
   }
 
+  function formatDateTime(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+  }
+
+  function formatTimeOnly(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function isRecordCompleted(rec) {
+    if (!rec) return false;
+    if (typeof rec.completed === 'boolean') return rec.completed;
+    return rec.result === '1-0' || rec.result === '0-1' || rec.result === '1/2-1/2';
+  }
+
+  function formatRecordTimeRange(rec) {
+    if (!rec) return '';
+    const done = isRecordCompleted(rec);
+    const startTs = Number(rec.startedAt) || Number(rec.updatedAt) || 0;
+    if (!startTs) return rec.date || '';
+    const startFull = formatDateTime(startTs);
+    if (!done) {
+      return t('pgnTimeRange', { start: startFull, end: t('pgnTimeOngoing') });
+    }
+    const endTs = Number(rec.endedAt) || Number(rec.updatedAt) || startTs;
+    const endFull = formatDateTime(endTs);
+    const sameDay = startFull.slice(0, 10) === endFull.slice(0, 10);
+    return t('pgnTimeRange', {
+      start: startFull,
+      end: sameDay ? formatTimeOnly(endTs) : endFull,
+    });
+  }
+
+  function recordMovesSignature(rec) {
+    const fen = (rec && rec.initialFen) || ChessEngine.INITIAL_FEN;
+    const moves = Array.isArray(rec && rec.moves) ? rec.moves : [];
+    const mStr = moves.map((m) => `${m.fr}${m.fc}${m.tr}${m.tc}${m.p || ''}`).join(',');
+    return `${fen}|${mStr}`;
+  }
+
+  function upsertExternalRecord(rec) {
+    if (!rec) return rec;
+    const sig = recordMovesSignature(rec);
+    const dup = state.pgn.records.find(
+      (r) => !isSelfOrigin(r.source) && recordMovesSignature(r) === sig
+    );
+    if (dup) {
+      dup.updatedAt = Date.now();
+      saveSavedPgnRecords();
+      return dup;
+    }
+    ensureRecordElo(rec);
+    state.pgn.records.unshift(rec);
+    saveSavedPgnRecords();
+    return rec;
+  }
+
+  function syncCurrentSelfGameRecord(eloData) {
+    if (isPuzzleActive()) return false;
+    if (state.engine.history.length === 0) return false;
+    const existing = state.pgn.activeId
+      ? state.pgn.records.find((r) => r.id === state.pgn.activeId)
+      : null;
+    if (!isSelfOrigin(state.gameOrigin) && !existing) return false;
+
+    const snap = createRecordFromCurrentGame(eloData);
+    if (existing) {
+      existing.moves = snap.moves;
+      existing.initialFen = snap.initialFen;
+      existing.result = snap.result;
+      existing.completed = snap.completed;
+      existing.white = snap.white;
+      existing.black = snap.black;
+      if (!existing.startedAt) existing.startedAt = snap.startedAt;
+      existing.endedAt = snap.completed ? existing.endedAt || snap.endedAt || Date.now() : null;
+      existing.eloEstimate = snap.eloEstimate;
+      existing.updatedAt = Date.now();
+    } else {
+      state.pgn.records.unshift(snap);
+      state.pgn.activeId = snap.id;
+    }
+    saveSavedPgnRecords();
+    return true;
+  }
+
   function autoArchiveFinishedGame(eloData) {
     if (isPuzzleActive() || !isSelfOrigin(state.gameOrigin)) return false;
     if (state.engine.history.length < 2) return false;
@@ -6867,25 +6996,9 @@
     if (state.autoSavedGameSig === sig) return true;
     state.autoSavedGameSig = sig;
 
-    const existing = state.pgn.activeId
-      ? state.pgn.records.find((r) => r.id === state.pgn.activeId)
-      : null;
-    const snap = createRecordFromCurrentGame(eloData);
-
-    if (existing) {
-      existing.moves = snap.moves;
-      existing.initialFen = snap.initialFen;
-      existing.result = snap.result;
-      existing.eloEstimate = snap.eloEstimate;
-      existing.updatedAt = Date.now();
-    } else {
-      state.pgn.records.unshift(snap);
-      state.pgn.activeId = snap.id;
-      state.pgn.activeTitle = snap.title;
-    }
-    saveSavedPgnRecords();
-    renderHistory();
-    return true;
+    const saved = syncCurrentSelfGameRecord(eloData);
+    if (saved) renderHistory();
+    return saved;
   }
 
   function makeRecordId() {
@@ -6990,6 +7103,9 @@
     state.gameOrigin = (options.origin || gameObj.source || 'import') === 'saved'
       ? 'self'
       : options.origin || gameObj.source || 'import';
+    const loadedOver = eng.getGameStatus().isOver || isRecordCompleted(gameObj);
+    state.gameStartedAt = Number(gameObj.startedAt) || Date.now();
+    state.gameEndedAt = loadedOver ? Number(gameObj.endedAt) || Date.now() : null;
     state.liveEloCache = { sig: '', data: null };
     state.autoSavedGameSig = '';
     state.selected = null;
@@ -7038,11 +7154,15 @@
     }));
     const status = state.engine.getGameStatus();
     let result = '*';
-    if (status.isOver) {
+    const completed = Boolean(status.isOver);
+    if (completed) {
       if (status.winner === 'w') result = '1-0';
       else if (status.winner === 'b') result = '0-1';
       else result = '1/2-1/2';
     }
+    const now = Date.now();
+    const startedAt = state.gameStartedAt || now;
+    const endedAt = completed ? state.gameEndedAt || now : null;
     const white = getDisplayName('w');
     const black = getDisplayName('b');
     const title = state.pgn.activeTitle || t('pgnDefaultTitle', { white, black });
@@ -7054,14 +7174,17 @@
       white,
       black,
       result,
+      completed,
       date: todayDateStr(),
+      startedAt,
+      endedAt,
       note: '',
       source,
       gameMode: source === 'self' ? state.mode : undefined,
       initialFen: startFen,
       moves,
       eloEstimate,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
   }
 
@@ -7077,6 +7200,9 @@
       existing.moves = snap.moves;
       existing.initialFen = snap.initialFen;
       existing.result = snap.result;
+      existing.completed = snap.completed;
+      if (!existing.startedAt) existing.startedAt = snap.startedAt;
+      existing.endedAt = snap.completed ? existing.endedAt || snap.endedAt || Date.now() : null;
       existing.eloEstimate = snap.eloEstimate;
       existing.updatedAt = Date.now();
       saveSavedPgnRecords();
@@ -7104,6 +7230,7 @@
 
     if (dom.pgnTabRecordsCount) dom.pgnTabRecordsCount.textContent = String(allCount);
     if (dom.btnPgnExportAll) dom.btnPgnExportAll.disabled = allCount === 0;
+    if (dom.btnPgnClearAll) dom.btnPgnClearAll.disabled = allCount === 0;
     if (dom.pgnOriginFilters) {
       dom.pgnOriginFilters.querySelectorAll('.pgn-filter-chip[data-origin-filter]').forEach((btn) => {
         const f = btn.dataset.originFilter;
@@ -7158,6 +7285,15 @@
         const white = escapeHtml(rec.white || ChessI18n.sideName('w'));
         const black = escapeHtml(rec.black || ChessI18n.sideName('b'));
         const movesCount = Array.isArray(rec.moves) ? rec.moves.length : 0;
+        const done = isRecordCompleted(rec);
+        const statusPill = done
+          ? `<span class="pgn-meta-pill is-done">${escapeHtml(t('pgnStatusCompleted'))}</span>`
+          : `<span class="pgn-meta-pill is-ongoing">${escapeHtml(t('pgnStatusInProgress'))}</span>`;
+        const timeText = formatRecordTimeRange(rec);
+        const timeHtml = timeText
+          ? `<span class="pgn-record-time">${escapeHtml(t('pgnTimeStartedLabel', { text: timeText }))}</span>`
+          : '';
+        const loadBtnLabel = selfRec && !done ? t('pgnResumeBtn') : t('pgnCardLoad');
         const noteHtml = rec.note ? `<p class="pgn-record-note">${escapeHtml(rec.note)}</p>` : '';
 
         let eloHtml = '';
@@ -7177,6 +7313,7 @@
           <div class="pgn-record-card${selfRec ? '' : ' is-external'}" data-record-id="${escapeHtml(rec.id)}">
             <div class="pgn-record-top">
               <span class="pgn-record-title">${escapeHtml(rec.title || 'Chess Game')}</span>
+              ${statusPill}
               <span class="pgn-meta-pill ${selfRec ? 'is-self' : 'is-source'}">${escapeHtml(srcLabel)}</span>
               ${modePillHtml}
               <span class="pgn-meta-pill is-result">${escapeHtml(rec.result || '*')}</span>
@@ -7184,12 +7321,12 @@
             </div>
             <div class="pgn-record-sub">
               <span>♔ ${white} vs ♚ ${black}</span>
-              <span>${escapeHtml(rec.date || '')}</span>
+              ${timeHtml}
             </div>
             ${eloHtml}
             ${noteHtml}
             <div class="pgn-record-actions">
-              <button type="button" class="action-btn action-primary pgn-mini-btn" data-rec-act="load">${escapeHtml(t('pgnCardLoad'))}</button>
+              <button type="button" class="action-btn action-primary pgn-mini-btn" data-rec-act="load">${escapeHtml(loadBtnLabel)}</button>
               <button type="button" class="action-btn pgn-mini-btn" data-rec-act="edit">${escapeHtml(t('pgnCardEdit'))}</button>
               <button type="button" class="action-btn pgn-mini-btn" data-rec-act="copy">${escapeHtml(t('pgnCardCopy'))}</button>
               <button type="button" class="link-btn link-danger" data-rec-act="delete">${escapeHtml(t('pgnCardDelete'))}</button>
@@ -7320,8 +7457,11 @@
         black: first.black || ChessI18n.sideName('b'),
       });
 
+    const now = Date.now();
     if (saveToLibrary) {
       const added = multi.map((g, idx) => {
+        const resStr = g.result || '*';
+        const done = resStr === '1-0' || resStr === '0-1' || resStr === '1/2-1/2';
         const rec = {
           id: makeRecordId() + '_' + idx,
           title:
@@ -7332,13 +7472,16 @@
             }),
           white: g.white || ChessI18n.sideName('w'),
           black: g.black || ChessI18n.sideName('b'),
-          result: g.result || '*',
+          result: resStr,
+          completed: done,
           date: g.date || todayDateStr(),
+          startedAt: now - idx,
+          endedAt: done ? now - idx : null,
           note: '',
           source: 'import',
           initialFen: g.initialFen,
           moves: g.moves,
-          updatedAt: Date.now() - idx,
+          updatedAt: now - idx,
         };
         ensureRecordElo(rec);
         return rec;
@@ -7352,18 +7495,28 @@
       return;
     }
 
-    const ok = loadPgnGameOntoBoard(
-      {
-        title: firstTitle,
-        white: first.white,
-        black: first.black,
-        result: first.result,
-        source: 'import',
-        initialFen: first.initialFen,
-        moves: first.moves,
-      },
-      { startAtZero: first.moves.length > 0, origin: 'import' }
-    );
+    // Auto-save imported/downloaded PGN to library when loading onto the board
+    const firstDone = first.result === '1-0' || first.result === '0-1' || first.result === '1/2-1/2';
+    const savedImport = upsertExternalRecord({
+      id: makeRecordId(),
+      title: firstTitle,
+      white: first.white || ChessI18n.sideName('w'),
+      black: first.black || ChessI18n.sideName('b'),
+      result: first.result || '*',
+      completed: firstDone,
+      date: first.date || todayDateStr(),
+      startedAt: now,
+      endedAt: firstDone ? now : null,
+      note: '',
+      source: 'import',
+      initialFen: first.initialFen,
+      moves: first.moves,
+      updatedAt: now,
+    });
+    const ok = loadPgnGameOntoBoard(savedImport, {
+      startAtZero: first.moves.length > 0,
+      origin: 'import',
+    });
     if (ok) {
       closePgnModal();
       showToast(t('pgnImportOkLoaded', { title: firstTitle, moves: first.moves.length }), 'ok');
@@ -7535,6 +7688,8 @@
       t('pgnDefaultTitle', { white, black });
     const note = dom.pgnCustomNote ? dom.pgnCustomNote.value.trim() : '';
 
+    const now = Date.now();
+    const completed = detectedResult === '1-0' || detectedResult === '0-1' || detectedResult === '1/2-1/2';
     return {
       ok: true,
       record: {
@@ -7543,12 +7698,15 @@
         white,
         black,
         result: detectedResult,
+        completed,
         date: todayDateStr(),
+        startedAt: now,
+        endedAt: completed ? now : null,
         note,
         source: state.pgn.editingId ? undefined : 'custom',
         initialFen: fenCheck.fen,
         moves,
-        updatedAt: Date.now(),
+        updatedAt: now,
       },
     };
   }
@@ -7570,6 +7728,8 @@
         rec.source = prev.source || 'custom';
         rec.gameMode = prev.gameMode;
         rec.date = prev.date || rec.date;
+        rec.startedAt = prev.startedAt || rec.startedAt;
+        rec.endedAt = rec.completed ? prev.endedAt || rec.endedAt || Date.now() : null;
         state.pgn.records[existingIdx] = rec;
         if (state.pgn.activeId === rec.id) state.pgn.activeTitle = rec.title;
         saveSavedPgnRecords();
@@ -7715,6 +7875,34 @@
       });
     }
     if (dom.btnPgnExportAll) dom.btnPgnExportAll.addEventListener('click', exportAllSavedPgn);
+    if (dom.btnPgnClearAll) {
+      dom.btnPgnClearAll.addEventListener('click', () => {
+        const count = state.pgn.records.length;
+        if (count === 0) return;
+        openConfirmModal(
+          t('pgnClearStep1Title'),
+          t('pgnClearStep1Msg', { count }),
+          () => {
+            openConfirmModal(
+              t('pgnClearStep2Title'),
+              t('pgnClearStep2Msg', { count }),
+              () => {
+                state.pgn.records = [];
+                state.pgn.activeId = null;
+                state.pgn.activeTitle = '';
+                state.autoSavedGameSig = '';
+                saveSavedPgnRecords();
+                renderHistory();
+                renderPgnRecordsList();
+                showToast(t('pgnClearedAllOk'));
+              },
+              { okText: t('pgnClearStep2Btn'), danger: true }
+            );
+          },
+          { okText: t('pgnClearStep1Btn'), danger: false }
+        );
+      });
+    }
     if (dom.pgnRecordsList) {
       dom.pgnRecordsList.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-rec-act]');
@@ -7725,7 +7913,11 @@
         if (!rec) return;
         const act = btn.dataset.recAct;
         if (act === 'load') {
-          const ok = loadPgnGameOntoBoard(rec, { startAtZero: rec.moves && rec.moves.length > 0 });
+          const resumeLive = isSelfOrigin(rec.source) && !isRecordCompleted(rec);
+          const ok = loadPgnGameOntoBoard(rec, {
+            startAtZero: !resumeLive && rec.moves && rec.moves.length > 0,
+            origin: rec.source || 'self',
+          });
           if (ok) {
             closePgnModal();
             showToast(t('pgnImportOkLoaded', { title: rec.title, moves: (rec.moves || []).length }), 'ok');
@@ -7808,18 +8000,23 @@
             showToast(t('pgnImportOkLoaded', { title, moves: parsed.moves.length }), 'ok');
           }
         } else if (act === 'save') {
+          const nowTs = Date.now();
+          const cDone = game.result === '1-0' || game.result === '0-1' || game.result === '1/2-1/2';
           const rec = {
             id: makeRecordId(),
             title,
             white: game.white,
             black: game.black,
             result: game.result || '*',
+            completed: cDone,
             date: game.year || todayDateStr(),
+            startedAt: nowTs,
+            endedAt: cDone ? nowTs : null,
             note: lesson,
             source: 'classic',
             initialFen: parsed.initialFen,
             moves: parsed.moves,
-            updatedAt: Date.now(),
+            updatedAt: nowTs,
           };
           ensureRecordElo(rec);
           state.pgn.records.unshift(rec);
